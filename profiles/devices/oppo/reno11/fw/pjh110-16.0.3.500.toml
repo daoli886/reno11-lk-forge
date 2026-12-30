@@ -153,16 +153,21 @@ kind = "func"
 sig  = "register-table arg pair: 'erase:' + NUL, handler fn"
 auto = true
 
+# Manual: drv_video_init (0x4D584) allocates the 0x20 B gd struct and stores its
+# pointer at page 0x1CB000+0x180; fbui consumes gd[0x10]=bpp, gd[0x14]=W, gd[0x18]=H.
 [[sym]]
 name = "gd_ptr"
+addr = 0x801CB180
 kind = "global"
-sig  = "manual: g_gd global descriptor pointer"
+sig  = "manual: g_gd global pointer variable (page 0x1CB000+0x180)"
 auto = false
 
+# Manual: drv_video_init stores gd[0] (framebuffer base) into page 0x1CB000+0x178.
 [[sym]]
 name = "fbbase_ptr"
+addr = 0x801CB178
 kind = "global"
-sig  = "manual: g_fb_base framebuffer pointer"
+sig  = "manual: g_fb_base pointer variable (page 0x1CB000+0x178)"
 auto = false
 
 [[sym]]
@@ -171,10 +176,13 @@ kind = "func"
 sig  = "manual: mt_disp_update(x, y, w, h)"
 auto = false
 
+# Manual: fastboot_publish (0x96FC) prepends nodes to page 0x114000+0x1e0;
+# lookup (0x9784) walks the same head pointer, adjacent to dl_base/dl_max.
 [[sym]]
 name = "varlist_ptr"
+addr = 0x801141E0
 kind = "global"
-sig  = "manual: fastboot varlist head pointer"
+sig  = "manual: fastboot varlist head pointer variable (page 0x114000+0x1e0)"
 auto = false
 
 # Manual: table-driven key-code decoder with "detect_key" log string xref (0x2ca88).
@@ -203,16 +211,21 @@ kind = "global"
 sig  = "manual: LK ring log buffer"
 auto = false
 
+# Manual: get_boot_reason (0x3AA8) returns *(u32 *)(page 0x114000+0x2c).
 [[sym]]
 name = "boot_reason_ptr"
+addr = 0x8011402C
 kind = "global"
-sig  = "manual: LK boot_reason global"
+sig  = "manual: LK boot_reason word (page 0x114000+0x2c)"
 auto = false
 
+# Manual: ram_console block at page 0x13F000+0xc70: +0x00 valid byte == 1,
+# +0x04 wdt_status (0x1DBAC), +0x0C exp_type (0x1DBDC); exp_type@+0xC matches fbui.
 [[sym]]
 name = "rc_base"
+addr = 0x8013FC70
 kind = "global"
-sig  = "manual: ram_console base VA (re-verify wdt_status/exp_type offsets)"
+sig  = "manual: ram_console base (page 0x13F000+0xc70; exp_type at +0xC)"
 auto = false
 
 [[sym]]
@@ -221,10 +234,13 @@ kind = "func"
 sig  = "manual: mtk_arch_reset / halt"
 auto = false
 
+# Manual: writes mode&0xff into TOPRGU-register 0x1C007024; 3 BL callers with modes 3/2/0
+# (reboot-bootloader / reboot / poweroff paths).
 [[sym]]
 name = "set_nonrst2"
+addr = 0x4D7DC
 kind = "func"
-sig  = "manual: set_nonrst2(mode)"
+sig  = "manual: set_nonrst2(mode) -> low nibble of 0x1C007024"
 auto = false
 
 # Manual: reads cntpct_el0, scales by constants at page 0x118000+0xd48, returns w0 ms.
