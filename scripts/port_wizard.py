@@ -716,6 +716,7 @@ def cmd_build_verify(args: argparse.Namespace) -> int:
 
     feats = prof.get("features") or {}
     wg_on = False if args.no_write_guard else bool(feats.get("write_guard", True))
+    advanced_boot = bool(feats.get("advanced_boot", True))
 
     out_dir = (
         Path(args.out_dir).resolve()
@@ -737,7 +738,7 @@ def cmd_build_verify(args: argparse.Namespace) -> int:
         prof,
         require_patches=True,
         strict_cave=args.strict_cave,
-        require_fbui_syms=not args.skip_slots,
+        require_fbui_syms=(not args.skip_slots) and advanced_boot,
     )
     for w in vrep.warnings:
         _out(f"  [WARN] {w}")
@@ -882,6 +883,37 @@ def cmd_build_verify(args: argparse.Namespace) -> int:
     _out("\n[4/5] Build SLTX slot modules (Ambient + AMBA v2 + Classic fbui_pro)")
     if args.skip_slots:
         _out("  [SKIP] --skip-slots specified")
+    elif not advanced_boot:
+        # Menu-only build: Classic fbui_pro with the Boot UEFI / RAM fastboot boot
+        # branches compiled out, at the profile's [device] slot layout offsets.
+        try:
+            from core.fbui_pro import build_fbui_pro_module
+            from core.layout import SlotLayout
+
+            dev = prof.get("device") if isinstance(prof.get("device"), dict) else {}
+            layout = SlotLayout.from_profile(prof)
+            pro_body = build_fbui_pro_module(
+                work_slot=work_slot,
+                policy_off=layout.policy_off,
+                vol_up=int(dev.get("vol_up", 1)),
+                vol_down=int(dev.get("vol_down", 6)),
+                advanced=False,
+                stride_align=int(dev.get("fb_stride_align", 32)),
+            )
+            pro_pkg = pack_slot_module(pro_body)
+            v_pro = verify_slot_package(pro_pkg)
+            if not v_pro["valid"]:
+                raise RuntimeError(f"fbui_pro SLTX self-verify failed: {v_pro['reason']}")
+            pro_path = out_dir / "fbui_pro.sltx"
+            pro_path.write_bytes(pro_pkg)
+            artifacts.append(("slot_classic", pro_path, len(pro_pkg), _sha256_bytes(pro_pkg)))
+            _out(
+                f"  [PASS] fbui_pro.sltx       : {len(pro_pkg)} B (body {len(pro_body)} B, "
+                f"menu-only, SLTX valid)  slot_off=0x{layout.slot_off:X} policy_off=0x{layout.policy_off:X}"
+            )
+        except Exception as exc:
+            _out(f"  [FAIL] SLTX slot module build failed: {exc}")
+            return 1
     else:
         try:
             from core.fbui_ambient import (
@@ -978,24 +1010,42 @@ def cmd_build_verify(args: argparse.Namespace) -> int:
     _out("  [REDLINE 3]   NEVER use fastbootd or --disable-verification.")
     _out("  [REDLINE 4]   Read back & verify SHA-256 BEFORE cold-boot reboot-bootloader.")
     _out("")
-    _out("  # 1. Flash mirror image ONLY to declared work slot:")
-    _out(f'  fastboot -s <SERIAL> flash {work_slot} "{mirror_out}"')
-    _out("")
-    _out("  # 2. Read back work slot (if your rescue/readback path supports it) and verify")
-    _out(f"  #    SHA-256 == {sha256_file(mirror_out)}")
-    _out("  # 3. Cold-boot verify mirror image:")
-    _out("  fastboot -s <SERIAL> reboot-bootloader")
-    _out("")
-    _out("  # 4. Install SLTX slot module + AMBA v2 assets (zero mirror re-flash):")
-    _out(
-        f'  python scripts/slot_ctl.py --serial <SERIAL> --profile "{_rel_display(prof_path)}" '
-        f"install-fbui --style ambient --wait-ms 15000"
-    )
-    _out(
-        f'  #    (Classic fallback: --style pro; slot offset=0x{SLTX_DEFAULT_OFF:X}, '
-        f"AMBA offset=0x{amba_off_display:X})"
-    )
-    _out("")
+    if not advanced_boot:
+        # Menu-only (5 MiB-class) work-slot layout: SLTX + POLICY live inside the same
+        # partition, assembled into one full-partition image by scripts/build_reno11.py.
+        from core.layout import SlotLayout
+
+        lay = SlotLayout.from_profile(prof)
+        _out("  # 1. Assemble the full work-slot image (mirror + SLTX + POLICY):")
+        _out(
+            f'  python scripts/build_reno11.py --stock "{stock_path}" '
+            f'--profile "{_rel_display(prof_path)}" --out-dir "{out_dir}"'
+        )
+        _out(f'  fastboot -s <SERIAL> flash {work_slot} "{out_dir / "lk_a_forge.img"}"')
+        _out(f"  #    SLTX @0x{lay.slot_off:X}  POLICY @0x{lay.policy_off:X} (part of the same image)")
+        _out("  # 2. Read back work slot and verify the SHA-256 printed by the builder")
+        _out("  # 3. Cold-boot verify:")
+        _out("  fastboot -s <SERIAL> reboot-bootloader")
+        _out("")
+    else:
+        _out("  # 1. Flash mirror image ONLY to declared work slot:")
+        _out(f'  fastboot -s <SERIAL> flash {work_slot} "{mirror_out}"')
+        _out("")
+        _out("  # 2. Read back work slot (if your rescue/readback path supports it) and verify")
+        _out(f"  #    SHA-256 == {sha256_file(mirror_out)}")
+        _out("  # 3. Cold-boot verify mirror image:")
+        _out("  fastboot -s <SERIAL> reboot-bootloader")
+        _out("")
+        _out("  # 4. Install SLTX slot module + AMBA v2 assets (zero mirror re-flash):")
+        _out(
+            f'  python scripts/slot_ctl.py --serial <SERIAL> --profile "{_rel_display(prof_path)}" '
+            f"install-fbui --style ambient --wait-ms 15000"
+        )
+        _out(
+            f'  #    (Classic fallback: --style pro; slot offset=0x{SLTX_DEFAULT_OFF:X}, '
+            f"AMBA offset=0x{amba_off_display:X})"
+        )
+        _out("")
     _out("BUILD-VERIFY: PASS")
     return 0
 

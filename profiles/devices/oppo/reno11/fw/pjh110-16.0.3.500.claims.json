@@ -3,7 +3,7 @@
   "device": "oppo/reno11",
   "firmware": "pjh110-16.0.3.500",
   "arch": "arm64",
-  "coordinate": "bin = file - 0x200 ; VA = bin + 0xFFFF000080000000",
+  "coordinate": "bin = file - 0x200 ; VA = bin + 0xFFFF000050F00000",
   "image_sha256": "16a34e353f04602c8dd9fcec7cdd41ecb0030b9f52571f5f8210d35ea6836b12",
   "allow_bin": [
     512,

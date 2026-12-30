@@ -38,13 +38,15 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from core.policy import CAP_WRITE_GUARD
+from core.layout import mov_asm as _mov_asm, mov_off_asm as _mov_off_asm
+from core.policy import CAP_WRITE_GUARD, POLICY_DEFAULT_OFF
 from core.slot_policy import (
     DEFAULT_FALLBACK_SLOT,
     DEFAULT_WORK_SLOT,
     load_slot_policy,
     normalize_slot,
 )
+from core.slotfmt import SLTX_DEFAULT_OFF
 from core.v23_patches import _enc_bl
 
 ALIAS = 0xFFFF000080000000
@@ -119,40 +121,44 @@ VA_TOPRGU = 0xFFFF00001C007000
 
 API_MAGIC = 0x0000315650414B4C  # "LKAPV1\0\0"
 
-API_TABLE_QWORDS = [
-    API_MAGIC,                  # +0x00 magic
-    ALIAS + BIN_INFO,           # +0x08 info
-    ALIAS + BIN_BIO_OPEN,       # +0x10 bio_open
-    ALIAS + BIN_BIO_READ,       # +0x18 bio_read
-    ALIAS + BIN_BIO_CLOSE,      # +0x20 bio_close
-    VA_GD,                      # +0x28 gd_ptr
-    VA_FBBASE,                  # +0x30 fbbase_ptr
-    ALIAS + BIN_DISP_UPD,       # +0x38 disp_update
-    VA_VARLIST,                 # +0x40 varlist_ptr
-    ALIAS + BIN_KEY_PRESSED,    # +0x48 key_pressed
-    VA_PWR_SEQ,                 # +0x50 pwr_seq_ptr
-    VA_LOG_HDR,                 # +0x58 log_hdr_ptr
-    VA_LOG_BUF,                 # +0x60 log_buf_ptr
-    VA_BOOT_REASON,             # +0x68 boot_reason_ptr
-    VA_RC_BASE,                 # +0x70 rc_base
-    ALIAS + BIN_MTK_HALT,       # +0x78 mtk_halt
-    ALIAS + BIN_SET_NONRST2,    # +0x80 set_nonrst2
-    ALIAS + BIN_BIO_WRITE,      # +0x88 bio_write
-    ALIAS + BIN_CUR_TIME,       # +0x90 current_time
-    VA_UI_STATE,                # +0x98 ui_state (64 B shared state)
-    VA_TOPRGU,                  # +0xA0 wdt_base (TOPRGU)
-    ALIAS + BIN_VIDEO_PUTC,     # +0xA8 video_putc (native 16x32 console)
-    ALIAS + BIN_VIDEO_CLS,      # +0xB0 video_cls (native clear screen)
-    VA_VIDEO_CTX,               # +0xB8 video_ctx (0x22E5E0 console globals base)
-    ALIAS + BIN_MEMALIGN,       # +0xC0 memalign(align, size)
-    ALIAS + BIN_FASTBOOT_FAIL,  # +0xC8 fastboot_fail(reason)
-]
+# The 26 L1ApiTable qwords are assembled inside build_api_table() from the module
+# globals declared above, so a port can rebind them (core/plat.py) before building.
 
 
 def build_api_table(cap_flags: int = 0) -> bytes:
-    """Build 208 B L1ApiTable; bits[63:48] of slot 0 carry runtime cap_flags ([api+0x06])."""
+    """Build 208 B L1ApiTable; bits[63:48] of slot 0 carry runtime cap_flags ([api+0x06]).
+
+    The words are resolved from the module globals at call time so a port can rebind
+    the platform symbols (see core/plat.py) without re-importing the module.
+    """
     q0 = API_MAGIC | ((int(cap_flags) & 0xFFFF) << 48)
-    words = [q0] + API_TABLE_QWORDS[1:]
+    words = [q0] + [
+        ALIAS + BIN_INFO,           # +0x08 info
+        ALIAS + BIN_BIO_OPEN,       # +0x10 bio_open
+        ALIAS + BIN_BIO_READ,       # +0x18 bio_read
+        ALIAS + BIN_BIO_CLOSE,      # +0x20 bio_close
+        VA_GD,                      # +0x28 gd_ptr
+        VA_FBBASE,                  # +0x30 fbbase_ptr
+        ALIAS + BIN_DISP_UPD,       # +0x38 disp_update
+        VA_VARLIST,                 # +0x40 varlist_ptr
+        ALIAS + BIN_KEY_PRESSED,    # +0x48 key_pressed
+        VA_PWR_SEQ,                 # +0x50 pwr_seq_ptr
+        VA_LOG_HDR,                 # +0x58 log_hdr_ptr
+        VA_LOG_BUF,                 # +0x60 log_buf_ptr
+        VA_BOOT_REASON,             # +0x68 boot_reason_ptr
+        VA_RC_BASE,                 # +0x70 rc_base
+        ALIAS + BIN_MTK_HALT,       # +0x78 mtk_halt
+        ALIAS + BIN_SET_NONRST2,    # +0x80 set_nonrst2
+        ALIAS + BIN_BIO_WRITE,      # +0x88 bio_write
+        ALIAS + BIN_CUR_TIME,       # +0x90 current_time
+        VA_UI_STATE,                # +0x98 ui_state (64 B shared state)
+        VA_TOPRGU,                  # +0xA0 wdt_base (TOPRGU)
+        ALIAS + BIN_VIDEO_PUTC,     # +0xA8 video_putc (native 16x32 console)
+        ALIAS + BIN_VIDEO_CLS,      # +0xB0 video_cls (native clear screen)
+        VA_VIDEO_CTX,               # +0xB8 video_ctx (0x22E5E0 console globals base)
+        ALIAS + BIN_MEMALIGN,       # +0xC0 memalign(align, size)
+        ALIAS + BIN_FASTBOOT_FAIL,  # +0xC8 fastboot_fail(reason)
+    ]
     blob = b"".join(struct.pack("<Q", v) for v in words)
     assert len(blob) == 208
     return blob
@@ -162,6 +168,8 @@ def build_write_guard(
     work_slot: str = DEFAULT_WORK_SLOT,
     fallback_slot: str = DEFAULT_FALLBACK_SLOT,
     crc32_bin: int = BIN_CRC32_FN,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    standalone_return: bool = False,
 ) -> tuple[bytes, bytes]:
     """Assemble Block 3A POLICY-aware & [slot_policy]-aware fastboot write guard.
 
@@ -189,7 +197,7 @@ def build_write_guard(
     cbz x0, grp_fail
     mov x19, x0
     add x1, sp, #0x20
-    movz x2, #0x7f, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     bl #{BIN_BIO_READ}
     str x0, [sp, #0x10]
@@ -243,6 +251,26 @@ grp_done:
     w_adr_flash = _adr_word(BIN_GUARD_BODY_CAVE, BIN_GUARD_FLASH_FAIL, 3)
     w_adr_erase = _adr_word(BIN_GUARD_BODY_CAVE + 8, BIN_GUARD_ERASE_FAIL, 3)
 
+    if standalone_return:
+        # Called directly in place of a boolean predicate (e.g. a `mov w0,#1; ret`
+        # allow thunk): both entries run the same body and return w0 = 1/0.
+        # `b` immediate is in 4-byte instruction units: entry0 -> +0x10 = 4,
+        # entry1 (+0x08) -> +0x08 = 2.
+        w_adr_flash = 0x14000004
+        w_adr_erase = 0x14000002
+        epilogue_block = """    mov w0, #0
+    ldr x21, [sp, #0x20]
+    ldp x19, x20, [sp, #0x10]
+    ldp x29, x30, [sp], #0x30
+    ret"""
+    else:
+        epilogue_block = """    mov x3, x20
+    adr x0, s_g_msg
+    ldr x21, [sp, #0x20]
+    ldp x19, x20, [sp, #0x10]
+    ldp x29, x30, [sp], #0x30
+    br x3"""
+
     body_src = f"""
     .word {w_adr_flash:#x}
     b gc_start
@@ -278,12 +306,7 @@ gc_chk:
     lsr w8, w0, w21
     tbz w8, #0, gc_allow
 gc_block:
-    mov x3, x20
-    adr x0, s_g_msg
-    ldr x21, [sp, #0x20]
-    ldp x19, x20, [sp, #0x10]
-    ldp x29, x30, [sp], #0x30
-    br x3
+{epilogue_block}
 s_g_pre:
     {_db(s_pre)}
 s_g_fb:
@@ -304,6 +327,15 @@ s_g_msg:
 def build_boot_slot_ui(
     crc32_bin: int = BIN_CRC32_FN,
     work_slot: str = DEFAULT_WORK_SLOT,
+    *,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    slot_off: int = SLTX_DEFAULT_OFF,
+    vol_up: int = 1,
+    vol_down: int = 6,
+    power_key: int | None = None,
+    pwr_seq_va: int | None = None,
+    trace_va: int | None = None,
+    canary_va: int | None = None,
 ) -> tuple[bytes, int, int]:
     """Assemble universal 3-entry boot_slot_loader at bin@0x00C90 (<=880 B).
 
@@ -323,6 +355,48 @@ def build_boot_slot_ui(
       +0x38 u64 dputc_cb      (slot-registered live dprintf hook; 0=off/locked)
     """
     work_slot = normalize_slot(work_slot)
+    if (power_key is None) != (pwr_seq_va is None):
+        raise ValueError("power_key and pwr_seq_va must be given together")
+    if power_key is None:
+        pwr_poll = ""
+    else:
+        pwr_poll = f"""
+    // Optional: poll the power key for an edge and bump pwr_seq (menu confirm)
+    mov  w0, #{int(power_key)}
+    bl   #{ALIAS + BIN_KEY_PRESSED}
+    and  w8, w0, #1
+    adrp x10, #{pwr_seq_va & ~0xFFF}
+    add  x10, x10, #{pwr_seq_va & 0xFFF}
+    ldr  w12, [x10, #8]                // previous key state (VA_PWR_SEQ+8; +4 is log_hdr_ptr in profile)
+    cmp  w8, w12
+    b.eq pwr_chk_done
+    str  w8, [x10, #8]
+    cbz  w8, pwr_chk_done
+    ldr  w11, [x10]
+    add  w11, w11, #1
+    str  w11, [x10]
+pwr_chk_done:
+"""
+    def _tr(code: int) -> str:
+        if trace_va is None:
+            return ""
+        return (
+            f"\n    adrp x16, #{trace_va & ~0xFFF}"
+            f"\n    add  x16, x16, #{trace_va & 0xFFF}"
+            f"\n    mov  w17, #{code}"
+            "\n    str  w17, [x16]\n"
+        )
+
+    if canary_va is None:
+        canary = ""
+    else:
+        canary = (
+            f"\n    adrp x16, #{canary_va & ~0xFFF}"
+            f"\n    add  x16, x16, #{canary_va & 0xFFF}"
+            "\n    mov  w17, #0xAA"
+            "\n    str  w17, [x16]\n"
+        )
+
     src = f"""
     b early_boot_entry                 // +0x00 (bin@0x00C90, hooks 0x02608 drv_video_init)
     b boot_logo_entry                  // +0x04 (bin@0x00C94, hooks 0x07B48 mt_disp_show_fastboot_logo)
@@ -343,7 +417,7 @@ early_boot_entry:
     // 1) Replay stock drv_video_init() and preserve its return value
     bl #{ALIAS + BIN_VINIT_ORIG}
     str x0, [sp, #0x68]
-
+{_tr(1)}
     // 2) Clear entire 64 B UI_STATE
     adrp x19, #{VA_UI_STATE & ~0xFFF}
     add  x19, x19, #{VA_UI_STATE & 0xFFF}
@@ -357,10 +431,10 @@ early_boot_entry:
     bl #{ALIAS + BIN_BIO_OPEN}
     cbz  x0, early_disable
     mov  x21, x0
-
+{_tr(2)}
     // 4) Read & verify POLICY @ work_slot:0x7F0000
     add  x1, sp, #0x40
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov  x3, #32
     bl #{ALIAS + BIN_BIO_READ}
     cmp  x0, #32
@@ -382,11 +456,11 @@ early_boot_entry:
     ldr  w8, [sp, #0x48]
     tbz  w8, #0, close_disable         // FLAG_SLOT_EXEC must be set
     str  w8, [x19, #0x34]              // cache policy_flags
-
+{_tr(3)}
     // 5) Read & verify SLTX header @ work_slot:0x700000
     mov  x0, x21
     add  x1, sp, #0x40
-    movz x2, #0x70, lsl #16
+    {_mov_asm("x2", slot_off)}
     mov  x3, #32
     bl #{ALIAS + BIN_BIO_READ}
     cmp  x0, #32
@@ -405,7 +479,7 @@ early_boot_entry:
     ldr  w9, [sp, #0x58]
     cmp  w0, w9
     b.ne close_disable
-
+{_tr(4)}
     ldr  w22, [sp, #0x4C]              // body_len
     ldr  w23, [sp, #0x50]              // entry_off
     ldr  w24, [sp, #0x54]              // body_crc32
@@ -425,12 +499,12 @@ early_boot_entry:
     tst  x0, #0x1FFFFF                 // defensive: must be 2 MiB-aligned
     b.ne close_disable
     mov  x20, x0
+{_tr(5)}
 
     // 7) Read SLTX body into arena, close the work slot, verify body CRC32
     mov  x0, x21
     mov  x1, x20
-    movz x2, #0x70, lsl #16
-    add  x2, x2, #32
+    {_mov_off_asm("x2", slot_off, 32)}
     mov  x3, x22
     bl #{ALIAS + BIN_BIO_READ}
     str  x0, [sp, #0x60]               // save across bio_close!
@@ -445,7 +519,7 @@ early_boot_entry:
     bl #{ALIAS + crc32_bin}
     cmp  w0, w24
     b.ne early_disable
-
+{_tr(6)}
     // 8) Clean D-cache over [x20, x20+x22)
     mov  x12, x20
     add  x13, x20, x22
@@ -491,7 +565,7 @@ wlk_blk:
     ic ialluis
     dsb sy
     isb
-
+{_tr(7)}
     // 10) Commit UI_STATE and dispatch EVT_EARLY_INIT (x3 = 1)
     str  x20, [x19, #0x20]
     add  x9, x20, x23
@@ -499,12 +573,13 @@ wlk_blk:
     str  w22, [x19, #0x30]
     mov  w8, #1
     str  w8,  [x19, #0x00]             // loaded = 1
-
+{canary}
     mov  x0, x20
     mov  w1, w22
     adrp x2, #{ALIAS}
     add  x2, x2, #{BIN_API_TBL}
     mov  w3, #1                        // EVT_EARLY_INIT
+{_tr(8)}
     blr  x9
     b    early_ret
 
@@ -569,18 +644,18 @@ ui_tick_entry:
     ldr  w8, [x19, #0x00]
     cmp  w8, #1
     b.ne tick_ret
-
+{pwr_poll}
     // First frame (drawn==0) always runs; after that fast-path exits unless a key changed
     ldr  w8, [x19, #0x1C]
     cbz  w8, tick_call
 
-    mov  w0, #1
+    mov  w0, #{vol_up}
     bl #{ALIAS + BIN_KEY_PRESSED}
     ldr  w8, [x19, #0x14]
     eor  w9, w0, w8
     tbnz w9, #0, tick_call
 
-    mov  w0, #6
+    mov  w0, #{vol_down}
     bl #{ALIAS + BIN_KEY_PRESSED}
     ldr  w8, [x19, #0x18]
     eor  w9, w0, w8
@@ -715,6 +790,9 @@ def emit_all_v24_patches(
     *,
     fallback_slot: str = DEFAULT_FALLBACK_SLOT,
     enable_write_guard: bool = True,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    slot_off: int = SLTX_DEFAULT_OFF,
+    vol_down: int = 6,
 ) -> dict[str, dict]:
     from core.v23_patches import build_smart_fbgate
 
@@ -729,11 +807,18 @@ def emit_all_v24_patches(
         wdt_sw_ok=True,
         banner_dispatch_bin=BIN_DPUTC_CAVE + banner_off,
         work_slot=work_slot,
+        policy_off=policy_off,
+        vol_down_key=vol_down,
     )
     # Locate crc32_fn ("mvn w2, wzr" = e2033f2a) dynamically inside smart_fbgate so it can never drift!
     crc_rel = fbgate_code.index(bytes.fromhex("e2033f2a"))
     crc_bin = 0x007D0 + crc_rel
-    loader_code, logo_off, tick_off = build_boot_slot_ui(crc32_bin=crc_bin, work_slot=work_slot)
+    loader_code, logo_off, tick_off = build_boot_slot_ui(
+        crc32_bin=crc_bin,
+        work_slot=work_slot,
+        policy_off=policy_off,
+        slot_off=slot_off,
+    )
     out = {
         "fbgate_nop_0xE044": {
             "body_off": BIN_FBGATE_NOP,
@@ -866,6 +951,7 @@ def emit_all_v24_patches(
             work_slot=work_slot,
             fallback_slot=fallback_slot,
             crc32_bin=crc_bin,
+            policy_off=policy_off,
         )
         out["guard_policy_read_0x1880"] = {
             "body_off": BIN_GUARD_POL_CAVE,
@@ -979,6 +1065,9 @@ def emit_all_v24_profile_patches(
     *,
     fallback_slot: str = DEFAULT_FALLBACK_SLOT,
     enable_write_guard: bool = True,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    slot_off: int = SLTX_DEFAULT_OFF,
+    vol_down: int = 6,
 ) -> dict[str, dict]:
     """Emit all Python-generated patches carried in profiles/z8-v24-public.toml.
 
@@ -1016,6 +1105,9 @@ def emit_all_v24_profile_patches(
             work_slot=work_slot,
             fallback_slot=fallback_slot,
             enable_write_guard=enable_write_guard,
+            policy_off=policy_off,
+            slot_off=slot_off,
+            vol_down=vol_down,
         )
     )
 

@@ -10,18 +10,47 @@ from core.brand_bitmaps import (
     LOCK_H,
     LOCK_W,
 )
+from core.layout import mov_asm as _mov_asm
+from core.policy import POLICY_DEFAULT_OFF
 from core.fbui_pro_parts.symbols import (
     API_BIO_CLOSE,
     API_BIO_OPEN,
     API_BIO_READ,
     API_BIO_WRITE,
+    API_CUR_TIME,
     API_INFO,
     API_UI_STATE,
 )
 
 
-def emit_early_events() -> str:
-    """Emit EVT_EARLY_INIT, EVT_BOOT_BANNER, BCB/ticket/CRC32/cache helpers, err_nogd, and epilogue."""
+def emit_early_events(policy_off: int = POLICY_DEFAULT_OFF, hold_ms: int = 0) -> str:
+    """Emit EVT_EARLY_INIT, EVT_BOOT_BANNER, BCB/ticket/CRC32/cache helpers, err_nogd, and epilogue.
+
+    hold_ms > 0 keeps the finished first screen on display for that many
+    milliseconds before EVT_EARLY_INIT returns, using the platform millisecond
+    clock from the L1 API table (same unit as the manual-mode timeouts).
+    """
+    if hold_ms > 0:
+        hold_code = f"""
+    // Hold the first screen for {hold_ms} ms so the padlock/lockup stay visible
+    // (replaces the stock Orange State screen that used to occupy this time).
+    movz w26, #{hold_ms & 0xFFFF}
+    movk w26, #{hold_ms >> 16}, lsl #16
+    ldr x9, [x19, #{API_CUR_TIME}]
+    cbz x9, eei_hold_done
+    blr x9
+    mov w27, w0
+eei_hold_lp:
+    ldr x9, [x19, #{API_CUR_TIME}]
+    cbz x9, eei_hold_done
+    blr x9
+    sub w8, w0, w27
+    cmp w8, w26
+    b.lo eei_hold_lp
+eei_hold_done:
+"""
+    else:
+        hold_code = ""
     return f"""
 // ============================================================================
 // EVT_EARLY_INIT (x3=1): overlay first-screen marks onto the stock boot logo
@@ -86,6 +115,7 @@ eei_brand:
 eei_flush:
     cbz w25, finish_clean
     bl flush_screen
+{hold_code}
     b finish_clean
 
 // ============================================================================
@@ -251,7 +281,7 @@ issue_boot_ticket:
     mov x25, x0
 
     add x1, sp, #0x20                  // 32 B POLICY scratch
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_READ}]
     blr x9
@@ -276,7 +306,7 @@ issue_boot_ticket:
 
     mov x0, x25
     add x1, sp, #0x20
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_WRITE}]
     cbz x9, ibt_close

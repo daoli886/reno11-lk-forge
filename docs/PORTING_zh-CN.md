@@ -202,6 +202,15 @@ python scripts/port_wizard.py build-verify \
 
 如遇任何 `UNKNOWN` 必填符号、未核实可执行性的空洞或区间冲突，`build-verify` 会在写盘前直接拒绝退出。
 
+已适配机型可以用专属脚本一键构建（产物为完整分区镜像，含 POLICY）：
+
+```bash
+# OPPO Reno11 5G (PJH110 / MT6896, 5 MiB lk_a: SLTX@0x3B0000, AMBA@0x3D0000, POLICY@0x4F0000)
+python scripts/build_reno11.py \
+  --stock /path/to/stock-lk.img \
+  --out-dir out/reno11
+```
+
 可选步骤：生成可复现的发布校验清单，或编译跨架构裸机 C 槽区：
 
 ```bash

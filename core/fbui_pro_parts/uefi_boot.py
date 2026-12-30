@@ -13,6 +13,16 @@ from core.fbui_pro_parts.symbols import (
 )
 
 
+def emit_uefi_launch_stub() -> str:
+    """Menu-only build: Boot UEFI reports failure instead of calling unported symbols."""
+    return """
+uefi_launch:
+    adr x1, s_uefi_none
+    mov w0, #1
+    b epilogue
+"""
+
+
 def emit_uefi_launch(syms: FbuiProSymbols) -> str:
     """Emit uefi_launch using explicit platform symbols (zero hardcoded VAs)."""
     return f"""

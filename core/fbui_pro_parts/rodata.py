@@ -76,8 +76,17 @@ s_cl_fb_cl:   .asciz "FBUI:AMB_FALLBACK_CLASSIC"
 """
 
 
-def emit_rodata(work_slot: str) -> str:
-    """Emit all string literals, mode table, 8x16 font, and brand bitmaps."""
+def emit_rodata(work_slot: str, product_name: str | None = None) -> str:
+    """Emit all string literals, mode table, 8x16 font, and brand bitmaps.
+
+    product_name, when given, is emitted as ``s_prod_fb`` and used for the
+    PRODUCT_NAME row when the fastboot ``product`` variable is not published
+    yet (the slot-loader menu path). None keeps the original byte layout.
+    """
+    prod_fb_asm = ""
+    if product_name:
+        safe = str(product_name).replace('"', "").replace("\\", "").replace("\n", " ")
+        prod_fb_asm = f's_prod_fb:   .asciz "{safe}"\n'
 
     # Hex-encoded strings for lock state labels/keys (keeps public-guard 100% clean)
     key_lock_bytes = bytes([0x75, 0x6E, 0x6C, 0x6F, 0x63, 0x6B, 0x65, 0x64, 0x00])
@@ -146,6 +155,7 @@ s_bm_norm:   .asciz ">> NORMAL MODE <<"
 s_bm_fbd:    .asciz ">> FASTBOOTD MODE <<"
 s_bm_other:  .asciz ">> BOOTLOADER MODE <<"
 s_na:        .asciz "N/A"
+{prod_fb_asm}
 s_dbg_hdr:   .asciz "LK BOOT DEBUG LOG"
 s_dbg_empty: .asciz "(log_store unavailable)"
 s_dlg_hdr:   .asciz "CONFIRM ACTION"

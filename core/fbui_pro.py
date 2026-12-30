@@ -73,6 +73,7 @@ from core.fbui_pro_parts import (
     mov64 as _mov64,
     resolve_fbui_symbols,
 )
+from core.policy import POLICY_DEFAULT_OFF
 from core.slot_policy import DEFAULT_WORK_SLOT, normalize_slot
 
 _KS = Ks(KS_ARCH_ARM64, KS_MODE_LITTLE_ENDIAN)
@@ -101,6 +102,13 @@ def build_fbui_pro_module(
     force_demo_dialog: bool = False,
     work_slot: str = DEFAULT_WORK_SLOT,
     symbols: FbuiProSymbols | Mapping[str, int] | None = None,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    vol_up: int = 1,
+    vol_down: int = 6,
+    advanced: bool = True,
+    stride_align: int = 32,
+    early_hold_ms: int = 0,
+    product_name: str | None = None,
 ) -> bytes:
     """Assemble the full PIC 8x16 ABL fbui + first-screen logo overlay + ticket handler.
 
@@ -114,13 +122,29 @@ def build_fbui_pro_module(
         When True, open the YES/NO confirmation dialog immediately in manual mode.
     work_slot:
         Declared work slot partition name (``lk_a`` or ``lk_b``).
+    policy_off:
+        Absolute offset of the 32 B POLICY page inside the work slot.
     symbols:
         Optional platform symbol configuration (``FbuiProSymbols`` or mapping).
         When ``None``, uses the verified iQOO Z8 OS5 preset (``Z8_OS5_SYMBOLS``).
         Custom mappings missing any required symbol fail closed with ``SymbolConfigError``.
+    early_hold_ms:
+        Hold the EVT_EARLY_INIT first screen (padlock/lockup) for this many
+        milliseconds before returning. 0 = no hold.
+    product_name:
+        Static fallback shown on the PRODUCT_NAME row when the fastboot
+        ``product`` variable is not published yet. None keeps "N/A".
     """
     work_slot = normalize_slot(work_slot)
-    syms = resolve_fbui_symbols(symbols)
+    if advanced:
+        syms = resolve_fbui_symbols(symbols)
+        advanced_src = (emit_uefi_launch(syms), emit_fb_boot(syms, work_slot))
+    else:
+        from core.fbui_pro_parts.fb_boot import emit_fb_boot_stub
+        from core.fbui_pro_parts.uefi_boot import emit_uefi_launch_stub
+
+        # Menu-only build: UEFI / RAM fastboot boot fail closed, no platform symbols needed.
+        advanced_src = (emit_uefi_launch_stub(), emit_fb_boot_stub())
 
     # Stack frame layout (0x340 bytes):
     #   +0x00..+0x5F  saved x29..x30, x19..x28
@@ -146,13 +170,15 @@ def build_fbui_pro_module(
                 interactive_ms=interactive_ms,
                 hard_cap_ms=hard_cap_ms,
                 force_demo_dialog=force_demo_dialog,
+                vol_up=vol_up,
+                vol_down=vol_down,
+                stride_align=stride_align,
             ),
-            emit_uefi_launch(syms),
-            emit_fb_boot(syms, work_slot),
-            emit_early_events(),
-            emit_menu_ui(),
+            *advanced_src,
+            emit_early_events(policy_off, early_hold_ms),
+            emit_menu_ui(policy_off, "s_prod_fb" if product_name else "s_na"),
             emit_gfx_primitives(),
-            emit_rodata(work_slot),
+            emit_rodata(work_slot, product_name),
         )
     )
     enc, _cnt = _KS.asm(src, 0)

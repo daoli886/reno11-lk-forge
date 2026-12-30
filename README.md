@@ -41,8 +41,21 @@
 Three quick checks before you start:
 
 1. **Architecture**: The one-click mirror build and porting wizard target **ARM64 MediaTek LK2** devices. If you are on an older **ARMv7 (32-bit)** device, you can still build cross-arch C slot modules with [`slot_c/`](./docs/SLOT-C-GUIDE.md), though the mirror side requires manual target bring-up.
-2. **Ready-made profile vs. porting**: **iQOO Z8 (MT6896)** ships with a complete, hardware-verified profile. Other MediaTek ARM64 devices can be brought up step by step with the built-in porting wizard; never flash another device's image onto yours.
+2. **Ready-made profile vs. porting**: **iQOO Z8 (MT6896)** and **OPPO Reno11 5G (PJH110 / MT6896)** ship with hardware-verified profiles. Other MediaTek ARM64 devices can be brought up step by step with the built-in porting wizard; never flash another device's image onto yours.
 3. **Prerequisites**: You need the **stock `lk.img`** matching your current firmware, a Preloader boot policy that can run a modified (or re-signed) LK image, and an untouched A/B fallback slot. See the full checklist in [**Can I Use LK-Forge on My Device?**](./docs/COMPATIBILITY.md).
+
+## OPPO Reno11 5G Port
+
+This repository additionally ports **OPPO Reno11 5G (PJH110, MT6896, firmware 16.0.3.500)**; the profile lives at `profiles/devices/oppo/reno11/fw/pjh110-16.0.3.500.toml` and works against the stock `lk.img` (SHA-256 `16a34e35…`). Build with:
+
+```bash
+python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno11
+```
+
+- **Layout**: 5 MiB `lk_a` work slot — mirror container (cert2 wrap) → SLTX@0x3B0000 → AMBA asset pack@0x3D0000 → POLICY@0x4F0000.
+- **UI**: dual-theme boot menu (Deep Space Aurora modern theme + Classic ABL fallback), volume/power navigation, a 3-second hold on the boot badge, and a `PRODUCT_NAME` row fallback of `k6895v1_64` while fastboot variables are not published yet.
+- **Gate**: `smart_fbgate` validates the POLICY (magic/version/CRC32) and consumes `boot_ticket`; with no ticket and `FLAG_AUTO_BOOT` off it stays in fastboot. The stock Orange State warning screen is replaced while the badge screen is kept.
+- **Current limits**: UEFI handoff and RAM `fastboot boot` are not ported (fail-closed stubs). Never write `lk_b` and never touch `preloader`.
 
 ## Documentation & Guides
 

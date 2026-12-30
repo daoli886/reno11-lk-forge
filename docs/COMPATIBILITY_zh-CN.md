@@ -72,7 +72,9 @@ BootROM -> Preloader (BL2) -> Little Kernel (LK) -> Linux / Fastboot
 
 ## 4. 现成机型 vs. 移植新机
 
-- **已完成真机验证的参考机型**：**iQOO Z8（MT6896）**，对应配置位于 `profiles/devices/vivo/iqoo-z8/fw/os5-v24.toml`。
+- **已完成真机验证的参考机型**：
+  - **iQOO Z8（MT6896）**：配置位于 `profiles/devices/vivo/iqoo-z8/fw/os5-v24.toml`，镜区 + 槽区全功能可在真机运行。
+  - **OPPO Reno11 5G（PJH110 / MT6896，固件 16.0.3.500）**：配置位于 `profiles/devices/oppo/reno11/fw/pjh110-16.0.3.500.toml`。5 MiB `lk_a` 布局（SLTX@0x3B0000、AMBA@0x3D0000、POLICY@0x4F0000），支持菜单模式（Ambient 主题 + Classic 回退）、音量键/电源键导航和开机徽标；UEFI 交棒与 RAM `fastboot boot` 尚未移植，保留 fail-closed 桩。
 - **其他 MediaTek ARM64 机型**：需要使用内置移植向导，结合你自己的原厂镜像逐步定位符号和空洞。
 
 > [!CAUTION]

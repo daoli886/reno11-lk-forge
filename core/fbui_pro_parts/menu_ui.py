@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from core.brand_bitmaps import LOGO_H, LOGO_W, WORD_H, WORD_W
+from core.layout import mov_asm as _mov_asm
+from core.policy import POLICY_DEFAULT_OFF
 from core.fbui_pro_parts.symbols import (
     API_BIO_CLOSE,
     API_BIO_OPEN,
@@ -18,8 +20,14 @@ from core.fbui_pro_parts.symbols import (
 )
 
 
-def emit_menu_ui() -> str:
-    """Emit flash metadata loader, ABL screen/banner/dialog/log renderers, and flush_screen."""
+def emit_menu_ui(policy_off: int = POLICY_DEFAULT_OFF, product_fb: str = "s_na") -> str:
+    """Emit flash metadata loader, ABL screen/banner/dialog/log renderers, and flush_screen.
+
+    product_fb names the rodata label used for the PRODUCT_NAME row when the
+    fastboot ``product`` variable is absent (e.g. the menu is drawn by the slot
+    loader before fastboot init publishes the varlist). Default keeps the stock
+    ``s_na`` label so existing byte layouts are unchanged.
+    """
     return f"""
 // ============================================================================
 // load_flash_meta: reads misc@0x800 -> [sp_parent+#0x60], POLICY -> [+#0x80]
@@ -60,7 +68,7 @@ lfm_pol:
     cbz x0, lfm_ret
     mov x26, x0
     add x1, x25, #0x80
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_READ}]
     blr x9
@@ -422,7 +430,7 @@ draw_product_info_body:
     bl lookup_var
     mov x1, x0
     cbnz x1, r1_ok
-    adr x1, s_na
+    adr x1, {product_fb}
 r1_ok:
     mov x0, x26
     bl buf_copy
@@ -1058,7 +1066,7 @@ cmp_crc:
     cbz x0, cmp_done
     mov x26, x0
     add x1, x25, #0x80
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_WRITE}]
     cbz x9, cmp_close

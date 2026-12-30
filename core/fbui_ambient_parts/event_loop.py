@@ -33,6 +33,8 @@ from core.fbui_pro_parts.symbols import (
     API_UI_STATE,
     mov64,
 )
+from core.layout import mov_asm as _mov_asm
+from core.policy import POLICY_DEFAULT_OFF
 
 
 def emit_ambient_event_loop(
@@ -43,6 +45,11 @@ def emit_ambient_event_loop(
     initial_sel: int = 0,
     memalign_va: int = 0,
     asset_off: int = AMBIENT_ASSET_OFF,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    vol_up: int = 1,
+    vol_down: int = 6,
+    stride_align: int = 32,
+    early_hold_ms: int = 0,
 ) -> str:
     """Emit unified entry dispatcher, AMBA fail-closed guard, Ambient+Classic key loops, and early events."""
     inter_lo = interactive_ms & 0xFFFF
@@ -52,6 +59,35 @@ def emit_ambient_event_loop(
     init_page = initial_page & 0x7
     init_sel = initial_sel & 0x7
 
+    if stride_align == 1:
+        stride_code = "    lsl x24, x22, #2                   // x24 = width * 4 bytes (no row alignment)"
+    else:
+        stride_code = (
+            "    add w8, w22, #31\n"
+            "    and w8, w8, #0xFFFFFFE0\n"
+            "    lsl x24, x8, #2                    // stride_bytes"
+        )
+
+    if early_hold_ms > 0:
+        hold_code = f"""
+    // Hold the first screen for {early_hold_ms} ms (same as the Classic build).
+    movz w26, #{early_hold_ms & 0xFFFF}
+    movk w26, #{early_hold_ms >> 16}, lsl #16
+    ldr x9, [x19, #{API_CUR_TIME}]
+    cbz x9, aeei_hold_done
+    blr x9
+    mov w27, w0
+aeei_hold_lp:
+    ldr x9, [x19, #{API_CUR_TIME}]
+    cbz x9, aeei_hold_done
+    blr x9
+    sub w8, w0, w27
+    cmp w8, w26
+    b.lo aeei_hold_lp
+aeei_hold_done:
+"""
+    else:
+        hold_code = ""
     return f"""
     sub sp, sp, #0x340
     stp x29, x30, [sp]
@@ -96,9 +132,7 @@ def emit_ambient_event_loop(
     cmp w23, w8
     b.hi err_nogd
 
-    add w8, w22, #31
-    and w8, w8, #0xFFFFFFE0
-    lsl x24, x8, #2                    // stride_bytes
+{stride_code}
 
     cmp w3, #1                         // EVT_EARLY_INIT
     b.eq evt_early_init
@@ -176,14 +210,14 @@ amb_resident_tick:
     bl amb_load_ui_state
     bl cache_restore_meta
 
-    // Poll Vol-Up (1) and Vol-Down (6)
+    // Poll Vol-Up and Vol-Down
     ldr x9, [x19, #{API_KEY_PRESSED}]
     cbz x9, amb_res_pwr
-    mov w0, #1
+    mov w0, #{vol_up}
     blr x9
     and w26, w0, #1                    // cur_vup
     ldr x9, [x19, #{API_KEY_PRESSED}]
-    mov w0, #6
+    mov w0, #{vol_down}
     blr x9
     and w27, w0, #1                    // cur_vdn
 
@@ -327,11 +361,11 @@ amm_loop:
 
     ldr x9, [x19, #{API_KEY_PRESSED}]
     cbz x9, amm_pwr
-    mov w0, #1
+    mov w0, #{vol_up}
     blr x9
     and w26, w0, #1                    // cur_vup
     ldr x9, [x19, #{API_KEY_PRESSED}]
-    mov w0, #6
+    mov w0, #{vol_down}
     blr x9
     and w27, w0, #1                    // cur_vdn
 
@@ -1559,7 +1593,7 @@ atpb_io:
     cbz x0, atpb_ret
     mov x26, x0
     add x1, x25, #0x80
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_WRITE}]
     cbz x9, atpb_close
@@ -1735,6 +1769,7 @@ eei_brand:
 eei_flush:
     cbz w25, finish_clean
     bl flush_screen
+{hold_code}
     b finish_clean
 
 // ============================================================================
@@ -1886,7 +1921,7 @@ issue_boot_ticket:
     cbz x0, ibt_ret
     mov x25, x0
     add x1, sp, #0x20
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_READ}]
     blr x9
@@ -1908,7 +1943,7 @@ issue_boot_ticket:
     str w0, [sp, #0x3C]
     mov x0, x25
     add x1, sp, #0x20
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     ldr x9, [x19, #{API_BIO_WRITE}]
     cbz x9, ibt_close

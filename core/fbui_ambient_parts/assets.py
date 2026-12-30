@@ -34,18 +34,29 @@ DEFAULT_DEVICE_MODEL = "LK Device"
 DEFAULT_DEVICE_SOC = "ARM64 SoC"
 
 
-def validate_ambient_asset_off(asset_off: int) -> int:
+def validate_ambient_asset_off(
+    asset_off: int,
+    *,
+    slot_off: int = 0x700000,
+    policy_off: int = 0x7F0000,
+) -> int:
     """Validate parameterized work_slot offset for the external AMBA v2 asset pack."""
     if isinstance(asset_off, bool) or not isinstance(asset_off, int):
         raise ValueError(f"asset_off must be an int, got {asset_off!r}")
     if asset_off < 0x10000 or (asset_off & 0xFFF) != 0:
         raise ValueError(f"asset_off must be >= 0x10000 and 4 KiB-aligned, got 0x{asset_off:X}")
     end = asset_off + AMBIENT_ASSET_MAX_LEN
-    # Never overlap SLTX [0x700000, 0x720000) or POLICY [0x7F0000, 0x7F1000)
-    if asset_off < 0x720000 and end > 0x700000:
-        raise ValueError(f"asset_off 0x{asset_off:X} overlaps SLTX region [0x700000, 0x720000)")
-    if asset_off < 0x7F1000 and end > 0x7F0000:
-        raise ValueError(f"asset_off 0x{asset_off:X} overlaps POLICY page [0x7F0000, 0x7F1000)")
+    slot_end = slot_off + 0x10020  # SLTX header + maximum body window
+    policy_end = policy_off + 0x1000
+    # Never overlap the SLTX window [slot_off, slot_off+0x10020) or POLICY page [policy_off, +0x1000)
+    if asset_off < slot_end and end > slot_off:
+        raise ValueError(
+            f"asset_off 0x{asset_off:X} overlaps SLTX region [0x{slot_off:X}, 0x{slot_end:X})"
+        )
+    if asset_off < policy_end and end > policy_off:
+        raise ValueError(
+            f"asset_off 0x{asset_off:X} overlaps POLICY page [0x{policy_off:X}, 0x{policy_end:X})"
+        )
     return asset_off
 
 
@@ -180,10 +191,15 @@ def emit_ambient_rodata(
     *,
     device_model: str = DEFAULT_DEVICE_MODEL,
     device_soc: str = DEFAULT_DEVICE_SOC,
+    product_name: str | None = None,
 ) -> str:
     """Emit Classic ABL shared rodata + Ambient UTF-8 strings (AMBA v2 lives externally on work_slot)."""
     model_txt = (device_model or DEFAULT_DEVICE_MODEL).strip() or DEFAULT_DEVICE_MODEL
     soc_txt = (device_soc or DEFAULT_DEVICE_SOC).strip() or DEFAULT_DEVICE_SOC
+    prod_fb_asm = ""
+    if product_name:
+        safe = str(product_name).replace('"', "").replace("\\", "").replace("\n", " ")
+        prod_fb_asm = f's_prod_fb:   .asciz "{safe}"\n'
 
 
     # Hex-encoded strings for fastboot varlist lock state (keeps PUBLIC_GUARD clean)
@@ -380,6 +396,7 @@ s_bm_norm:   .asciz ">> NORMAL MODE <<"
 s_bm_fbd:    .asciz ">> FASTBOOTD MODE <<"
 s_bm_other:  .asciz ">> BOOTLOADER MODE <<"
 s_na:        .asciz "N/A"
+{prod_fb_asm}
 s_dbg_hdr:   .asciz "LK BOOT DEBUG LOG"
 s_dbg_empty: .asciz "(log_store unavailable)"
 s_dlg_hdr:   .asciz "CONFIRM ACTION"

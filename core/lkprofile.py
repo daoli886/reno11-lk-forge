@@ -1135,9 +1135,13 @@ def validate_profile(
         if is_unknown:
             rep.unknown_syms.append(nm)
 
+    # [features].advanced_boot=false compiles the Boot UEFI / RAM fastboot boot
+    # branches out (fail-closed stubs), so their 8 platform symbols are not needed.
+    feats = prof.get("features") if isinstance(prof.get("features"), dict) else {}
+    advanced_boot = bool(feats.get("advanced_boot", True))
     if required_syms is not None:
         req_list = list(required_syms)
-    elif require_fbui_syms:
+    elif require_fbui_syms and advanced_boot:
         req_list = list(REQUIRED_BUILD_SYMS)
     else:
         req_list = list(CORE_REQUIRED_SYMS)

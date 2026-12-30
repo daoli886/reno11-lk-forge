@@ -202,6 +202,15 @@ python scripts/port_wizard.py build-verify \
 
 If any required symbol is `UNKNOWN`, any targeted cave has `exec_verified = false`, or any range overlaps, `build-verify` refuses before writing an image.
 
+Ported devices can also use a dedicated one-shot build script (writes the full partition image including POLICY):
+
+```bash
+# OPPO Reno11 5G (PJH110 / MT6896, 5 MiB lk_a: SLTX@0x3B0000, AMBA@0x3D0000, POLICY@0x4F0000)
+python scripts/build_reno11.py \
+  --stock /path/to/stock-lk.img \
+  --out-dir out/reno11
+```
+
 Optional: generate a reproducible SHA-256 release manifest, or build cross-arch freestanding C slot modules:
 
 ```bash

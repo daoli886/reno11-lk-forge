@@ -10,6 +10,11 @@ fallback = "lk_b"
 
 [features]
 write_guard = true
+# Boot UEFI / RAM fastboot boot branches stay compiled out (fail-closed stub):
+# the 8 platform symbols they need are not ported for Reno11 yet.
+advanced_boot = false
+# MTK cert2 wrap mode (2247 B) used by build/orchestrate.py --cert-mode wrap
+cert_mode = "wrap"
 
 [device]
 vendor = "oppo"
@@ -17,6 +22,21 @@ device = "reno11"
 model  = "OPPO Reno11 5G"
 soc    = "mt6896"
 arch   = "arm64"
+# 5 MiB work slot (lk_a) layout
+sltx_off           = 0x3B0000
+ambient_asset_off  = 0x3D0000
+policy_off         = 0x4F0000
+# key codes returned by key_pressed() on this firmware
+vol_up   = 3
+vol_down = 8
+# Stock framebuffer pitch is width*bpp = 1080*4 = 4320 (no 32-pixel row alignment).
+fb_stride_align = 1
+# EVT_EARLY_INIT first screen (padlock + lockup) hold, ms. The stock Orange State
+# screen was replaced by a 3 s hold so the badge stays on screen that long.
+fb_early_hold_ms = 3000
+# PRODUCT_NAME row fallback when the fastboot "product" varlist entry is not yet
+# published (slot-loader menu path). Matches `fastboot getvar product`.
+product_name = "k6895v1_64"
 
 [screen]
 width       = 1080

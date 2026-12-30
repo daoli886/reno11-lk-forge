@@ -41,8 +41,21 @@
 动手之前，先花半分钟确认三件事：
 
 1. **架构区别**：一键镜区构建与移植向导目前面向 **ARM64 MediaTek LK2** 设备。如果你手上的是 **ARMv7（32 位）** 老机型，可以用 [`slot_c/`](./docs/SLOT-C-GUIDE_zh-CN.md) 编写跨架构 C 槽区模块，但镜区侧需要按目标固件单独适配。
-2. **现成机型 vs 移植新机**：仓库已完整适配并在真机验证 **iQOO Z8（MT6896）**。其他 MediaTek ARM64 设备可以通过内置移植向导逐步适配，切勿把其他机型的产物直接刷进自己的设备。
+2. **现成机型 vs 移植新机**：仓库已在真机验证 **iQOO Z8（MT6896）** 与 **OPPO Reno11 5G（PJH110 / MT6896）**。其他 MediaTek ARM64 设备可以通过内置移植向导逐步适配，切勿把其他机型的产物直接刷进自己的设备。
 3. **必备前提**：你需要先提取到当前固件对应的**原厂 `lk.img`**，确认 Preloader 能启动修改（或重签）后的镜像，并保留一个原厂未改动的 A/B 兜底槽。完整判断标准见 [**设备兼容性判断指南**](./docs/COMPATIBILITY_zh-CN.md)。
+
+## OPPO Reno11 5G 适配
+
+本仓库额外适配了 **OPPO Reno11 5G（PJH110，MT6896，固件 16.0.3.500）**，配置在 `profiles/devices/oppo/reno11/fw/pjh110-16.0.3.500.toml`。与原厂 `lk.img`（SHA-256 `16a34e35…`）配合使用，构建入口为：
+
+```bash
+python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno11
+```
+
+- **布局**：5 MiB `lk_a` 工作槽 —— mirror 容器（cert2 wrap）→ SLTX@0x3B0000 → AMBA 资源包@0x3D0000 → POLICY@0x4F0000。
+- **界面**：双主题开机菜单（Deep Space Aurora 现代界面 + Classic ABL 回退），音量键/电源键导航，启动徽标停留 3 秒，Product Info 的 `PRODUCT_NAME` 行在 fastboot 变量尚未发布时回退为 `k6895v1_64`。
+- **门禁**：`smart_fbgate` 读取 POLICY 校验 CRC 并消耗 `boot_ticket`，票券为 0 且 `FLAG_AUTO_BOOT` 关闭时仍回 fastboot；已替换原厂 Orange State 警告页，保留徽标画面。
+- **当前限制**：UEFI 交棒与 RAM `fastboot boot` 未移植，走 fail-closed 桩；永远不写 `lk_b`，也不要改动 `preloader`。
 
 ## 文档与指南
 

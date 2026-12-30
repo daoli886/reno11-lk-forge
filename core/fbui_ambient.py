@@ -50,6 +50,7 @@ from core.fbui_pro_parts import (
     emit_uefi_launch,
     resolve_fbui_symbols,
 )
+from core.policy import POLICY_DEFAULT_OFF
 from core.slot_policy import DEFAULT_WORK_SLOT, normalize_slot
 from core.slotfmt import SLTX_MAX_BODY
 
@@ -67,15 +68,36 @@ def build_fbui_ambient_module(
     device_model: str = DEFAULT_DEVICE_MODEL,
     device_soc: str = DEFAULT_DEVICE_SOC,
     asset_off: int = AMBIENT_ASSET_OFF,
+    policy_off: int = POLICY_DEFAULT_OFF,
+    vol_up: int = 1,
+    vol_down: int = 6,
+    stride_align: int = 32,
+    advanced: bool = True,
+    early_hold_ms: int = 0,
+    product_name: str | None = None,
 ) -> bytes:
-    """Assemble the unified Ambient + Classic fallback PIC ARM64 SLTX module."""
+    """Assemble the unified Ambient + Classic fallback PIC ARM64 SLTX module.
+
+    advanced=False compiles the Menu-only build: UEFI launch / RAM fastboot boot
+    fail closed with the port stubs, so no platform symbols are required.
+    """
     work_slot = normalize_slot(work_slot)
-    asset_off = validate_ambient_asset_off(asset_off)
-    syms = resolve_fbui_symbols(symbols)
+    asset_off = validate_ambient_asset_off(asset_off, policy_off=policy_off)
+    if advanced:
+        syms = resolve_fbui_symbols(symbols)
+        memalign_va = syms.memalign
+        advanced_src = (emit_uefi_launch(syms), emit_fb_boot(syms, work_slot))
+    else:
+        from core.fbui_pro_parts.fb_boot import emit_fb_boot_stub
+        from core.fbui_pro_parts.uefi_boot import emit_uefi_launch_stub
+
+        memalign_va = 0
+        advanced_src = (emit_uefi_launch_stub(), emit_fb_boot_stub())
     rodata_asm = emit_ambient_rodata(
         work_slot,
         device_model=device_model,
         device_soc=device_soc,
+        product_name=product_name,
     )
 
     src = "".join(
@@ -85,14 +107,18 @@ def build_fbui_ambient_module(
                 hard_cap_ms=hard_cap_ms,
                 initial_page=initial_page,
                 initial_sel=initial_sel,
-                memalign_va=syms.memalign,
+                memalign_va=memalign_va,
                 asset_off=asset_off,
+                policy_off=policy_off,
+                vol_up=vol_up,
+                vol_down=vol_down,
+                stride_align=stride_align,
+                early_hold_ms=early_hold_ms,
             ),
-            emit_uefi_launch(syms),
-            emit_fb_boot(syms, work_slot),
+            *advanced_src,
             emit_ambient_screens(),
             emit_ambient_gfx(),
-            emit_menu_ui(),
+            emit_menu_ui(policy_off, "s_prod_fb" if product_name else "s_na"),
             emit_gfx_primitives(),
             rodata_asm,
         )

@@ -72,7 +72,9 @@ The reason is practical: if a hook in the work slot misbehaves, hangs, or trigge
 
 ## 4. Supported Reference Device vs. Porting a New Device
 
-- **Hardware-verified reference device**: **iQOO Z8 (MT6896)** (`profiles/devices/vivo/iqoo-z8/fw/os5-v24.toml`).
+- **Hardware-verified reference devices**:
+  - **iQOO Z8 (MT6896)**: `profiles/devices/vivo/iqoo-z8/fw/os5-v24.toml` — the full mirror + slot feature set runs on hardware.
+  - **OPPO Reno11 5G (PJH110 / MT6896, firmware 16.0.3.500)**: `profiles/devices/oppo/reno11/fw/pjh110-16.0.3.500.toml` — 5 MiB `lk_a` layout (SLTX@0x3B0000, AMBA@0x3D0000, POLICY@0x4F0000); menu-only build (Ambient theme + Classic fallback), volume/power navigation and boot badges work on hardware. UEFI handoff and RAM `fastboot boot` are not ported yet and stay behind fail-closed stubs.
 - **Other MediaTek ARM64 devices**: Use the built-in porting wizard together with your own stock `lk.img` to locate symbols and verified caves.
 
 > [!CAUTION]

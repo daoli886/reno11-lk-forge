@@ -228,44 +228,54 @@ def verify_post_build_policy(
     want_fb = fallback_slot.encode("ascii") + b"\x00"
     applied_by_name = {name: (off, new, pt) for name, off, new, pt in applied}
 
-    if "boot_slot_ui_0xC90" in applied_by_name:
-        _off, new, pt = applied_by_name["boot_slot_ui_0xC90"]
+    def _find(prefix: str) -> str | None:
+        for nm in applied_by_name:
+            if nm.startswith(prefix):
+                return nm
+        return None
+
+    slot_ui = _find("boot_slot_ui_")
+    if slot_ui is not None:
+        _off, new, pt = applied_by_name[slot_ui]
         off, _ = patch_write_off(pt, blob)
         seg = blob[off:off + len(new)]
         if seg[-8:][:len(want_work)] != want_work:
             bad.append(
-                f"boot_slot_ui_0xC90 尾部槽名不符：期望 {work_slot!r}，实得 {seg[-8:]!r}"
+                f"{slot_ui} 尾部槽名不符：期望 {work_slot!r}，实得 {seg[-8:]!r}"
             )
 
-    if "smart_fbgate_0x7D0" in applied_by_name:
-        _off, new, pt = applied_by_name["smart_fbgate_0x7D0"]
+    fbgate = _find("smart_fbgate_0x")
+    if fbgate is not None:
+        _off, new, pt = applied_by_name[fbgate]
         off, _ = patch_write_off(pt, blob)
         seg = blob[off:off + len(new)]
         if want_work not in seg[-16:]:
             bad.append(
-                f"smart_fbgate_0x7D0 尾部未嵌入声明工作槽 {work_slot!r}（实得 {seg[-16:]!r}）"
+                f"{fbgate} 尾部未嵌入声明工作槽 {work_slot!r}（实得 {seg[-16:]!r}）"
             )
 
-    if "l1_api_table_0x5B0" in applied_by_name:
-        _off, _new, pt = applied_by_name["l1_api_table_0x5B0"]
+    api_tbl = _find("l1_api_table_")
+    if api_tbl is not None:
+        _off, _new, pt = applied_by_name[api_tbl]
         off, _ = patch_write_off(pt, blob)
         cap_flags = struct.unpack_from("<H", blob, off + 6)[0]
         got_cap = bool(cap_flags & CAP_WRITE_GUARD)
         if got_cap != enable_write_guard:
             bad.append(
-                f"l1_api_table_0x5B0 CAP_WRITE_GUARD={int(got_cap)} != 期望 {int(enable_write_guard)}"
+                f"{api_tbl} CAP_WRITE_GUARD={int(got_cap)} != 期望 {int(enable_write_guard)}"
             )
 
-    if "guard_body_0x22D8" in applied_by_name:
+    guard_body = _find("guard_body")
+    if guard_body is not None:
         if not enable_write_guard:
-            bad.append("write_guard=false 但 guard_body_0x22D8 被写入镜像")
+            bad.append(f"write_guard=false 但 {guard_body} 被写入镜像")
         else:
-            _off, new, pt = applied_by_name["guard_body_0x22D8"]
+            _off, new, pt = applied_by_name[guard_body]
             off, _ = patch_write_off(pt, blob)
             seg = blob[off:off + len(new)]
             if want_fb not in seg or want_work not in seg:
                 bad.append(
-                    f"guard_body_0x22D8 未嵌入声明的 fallback={fallback_slot!r}/work={work_slot!r}"
+                    f"{guard_body} 未嵌入声明的 fallback={fallback_slot!r}/work={work_slot!r}"
                 )
     elif not enable_write_guard:
         leaked = [nm for nm in applied_by_name if nm.startswith("guard_")]
@@ -1129,6 +1139,62 @@ def gate_g5(out_path: Path, signer: Path, base_path: Path | None = None,
                valid, parts, bad, o_cnt, tail)
 
 
+def wrap_cert2_image(base: bytes, img: bytes, applied: list) -> tuple[bytearray, dict]:
+    """Rebuild the MTK container with a 2247 B wrapped cert2 for the patched lk part."""
+    from core.mtk_wrap import rebuild_with_wrap_cert2
+    from core.lkprofile import parse_mtk_parts
+
+    parts = parse_mtk_parts(base)
+    lk = parts[0]
+    if lk.name != "lk":
+        raise ValueError("first MTK part is not 'lk'")
+    patches: list[tuple[int, bytes]] = []
+    for name, off, new, _pt in applied:
+        if lk.data_off <= off and off + len(new) <= lk.data_off + lk.dsize:
+            body_off = off - lk.data_off
+            patches.append((body_off, bytes(new)))
+        else:
+            raise ValueError(
+                f"wrap cert mode only supports lk payload patches; {name} at file 0x{off:X}"
+            )
+    payload = bytearray(base[lk.data_off : lk.data_off + lk.dsize])
+    for body_off, new in patches:
+        payload[body_off : body_off + len(new)] = new
+    if bytes(payload) != bytes(img[lk.data_off : lk.data_off + lk.dsize]):
+        raise ValueError("applied patches do not match the patched image payload")
+    pad = (-len(payload)) % lk.align_sz
+    header_hash = hashlib.sha256(base[lk.header_off : lk.data_off]).digest()
+    image_hash = hashlib.sha256(bytes(payload) + b"\x00" * pad).digest()
+    out = rebuild_with_wrap_cert2(
+        base, patches, header_hash=header_hash, image_hash=image_hash
+    )
+    for body_off, new in patches:
+        got = out[lk.data_off + body_off : lk.data_off + body_off + len(new)]
+        if got != new:
+            raise ValueError(f"patch not present after wrap rebuild at bin@0x{body_off:X}")
+    info = {
+        "mode": "wrap cert2 (2247 B): BIT STRING(stock cert2) + [0] override + stock cert2",
+        "hash": "sha256",
+        "hdr": header_hash.hex(),
+        "img": image_hash.hex(),
+        "size_before": len(base),
+        "size_after": len(out),
+    }
+    return bytearray(out), info
+
+
+def gate_g5_wrap(base: bytes, out: bytes) -> tuple[str, str]:
+    """G5 for wrap mode: structural + digest verification of the wrapped lk cert2 and
+    byte-identity of every other part."""
+    try:
+        from core.mtk_wrap import verify_wrap_image
+
+        ok, msg = verify_wrap_image(base, out)
+    except Exception as e:  # noqa: BLE001
+        return GATE_UNKNOWN, "G5 核不了：%s（UNKNOWN ≠ PASS）" % e
+    return (GATE_PASS if ok else GATE_RED), msg
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="profile + 模块 → 镜像（唯一写者）")
     ap.add_argument("--profile", default=None,
@@ -1155,7 +1221,7 @@ def main(argv=None) -> int:
                     help="显式落点（无 claims 的机型用）；必须同时给 --unverified-ok")
     ap.add_argument("--unverified-ok", action="store_true",
                     help="承认该落点未验证可执行（只许做流水线冒烟，镜像不得刷机）")
-    ap.add_argument("--cert-mode", choices=("hash_override", "inplace"), default="hash_override",
+    ap.add_argument("--cert-mode", choices=("hash_override", "inplace", "wrap"), default=None,
                     help="hash_override=插/改 0xA0 覆盖块（默认，无需私钥）；inplace=改签名内摘要（旧法，会红）")
     ap.add_argument("--skip-patch", action="store_true", help="只校验 [[patch]] 的 expect，不写入")
     ap.add_argument("--expect-sha", default=None,
@@ -1206,6 +1272,7 @@ def main(argv=None) -> int:
         work_slot, fallback_slot, write_guard_on = resolve_profile_policy(prof, a.write_guard)
     except Exception as e:
         return refuse("slot_policy / features 配置非法：%s" % e)
+    cert_mode = a.cert_mode or str((prof.get("features") or {}).get("cert_mode", "hash_override"))
     prof, skipped_wg = synthesize_v24_patches(
         prof, work_slot, fallback_slot, write_guard_on, overlay_patch_names
     )
@@ -1502,7 +1569,15 @@ def main(argv=None) -> int:
         print("HOOK  已重定向 %d 条（目标随落点算，写完即回读）" % len(hooks))
 
     # ---- 证书处理（不需要私钥）+ 落盘
-    if not (signer / "sign_mtk_cert.py").exists():
+    if cert_mode == "wrap":
+        # Wrap cert2 (2247 B form): BIT STRING(stock cert2) + [0] hash override + stock
+        # cert2.  Verified byte-identical to the known-good reference image build.
+        try:
+            img, info = wrap_cert2_image(base, bytes(img), applied)
+            print("HASH %s  size %d -> %d" % (info["mode"], info["size_before"], info["size_after"]))
+        except Exception as e:
+            return refuse("WRAP 证书处理失败：%s" % e)
+    elif not (signer / "sign_mtk_cert.py").exists():
         info = {
             "mode": "skip（未配置 mtksign：离线构建/验证无需 mtksign；实机刷写前请自备厂商重签工具）",
             "hash": "none",
@@ -1586,7 +1661,10 @@ def main(argv=None) -> int:
         print("P4  %s : 追加区 %d 件从盘上回读 sha256 == 源（file 0x%X 起）"
               % (GATE_PASS, len(appended), appended[0][1]))
 
-    st5, why5 = gate_g5(out, signer, base_path, out_blob=bytes(img), base_blob=base)
+    if cert_mode == "wrap":
+        st5, why5 = gate_g5_wrap(base, bytes(img))
+    else:
+        st5, why5 = gate_g5(out, signer, base_path, out_blob=bytes(img), base_blob=base)
     ok5 = gate("G5", st5, why5)
     st2, why2 = gate_g2(bytes(img), base, prof)
     if st2 == GATE_NA:

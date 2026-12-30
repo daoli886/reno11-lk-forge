@@ -21,6 +21,9 @@ def emit_entry_and_event_loop(
     interactive_ms: int,
     hard_cap_ms: int,
     force_demo_dialog: bool,
+    vol_up: int = 1,
+    vol_down: int = 6,
+    stride_align: int = 32,
 ) -> str:
     """Emit module prologue, event dispatch, resident tick, manual key loop, and action executor."""
     demo_dlg_code = """
@@ -37,6 +40,14 @@ def emit_entry_and_event_loop(
     hard_lo = hard_cap_ms & 0xFFFF
     hard_hi = (hard_cap_ms >> 16) & 0xFFFF
 
+    if stride_align == 1:
+        stride_code = "    lsl x24, x22, #2                   // x24 = width * 4 bytes (no row alignment)"
+    else:
+        stride_code = (
+            "    add w8, w22, #31\n"
+            "    and w8, w8, #0xFFFFFFE0\n"
+            "    lsl x24, x8, #2                    // x24 = 32px-aligned stride_bytes (4352 B!)"
+        )
     return f"""
     sub sp, sp, #0x340
     stp x29, x30, [sp]
@@ -81,9 +92,7 @@ def emit_entry_and_event_loop(
     cmp w23, w8
     b.hi err_nogd
 
-    add w8, w22, #31
-    and w8, w8, #0xFFFFFFE0
-    lsl x24, x8, #2                    // x24 = true 32px-aligned stride_bytes (4352 B!)
+{stride_code}
 
     cmp w3, #1                         // EVT_EARLY_INIT (t~575ms right after drv_video_init)
     b.eq evt_early_init
@@ -164,14 +173,14 @@ resident_tick:
 res_no_dl:
     bl cache_restore_meta
 
-    // Poll both Vol-Up (1) and Vol-Down (6) for clean dual-key force-back & edge detect
+    // Poll both Vol-Up and Vol-Down for clean dual-key force-back & edge detect
     ldr x9, [x19, #{API_KEY_PRESSED}]
     cbz x9, res_chk_pwr
-    mov w0, #1
+    mov w0, #{vol_up}
     blr x9
     and w26, w0, #1                    // cur_vup
     ldr x9, [x19, #{API_KEY_PRESSED}]
-    mov w0, #6
+    mov w0, #{vol_down}
     blr x9
     and w27, w0, #1                    // cur_vdn
 
@@ -477,11 +486,11 @@ key_loop:
 
     ldr x9, [x19, #{API_KEY_PRESSED}]
     cbz x9, poll_pwr
-    mov w0, #1
+    mov w0, #{vol_up}
     blr x9
     and w26, w0, #1                    // cur_vup
     ldr x9, [x19, #{API_KEY_PRESSED}]
-    mov w0, #6
+    mov w0, #{vol_down}
     blr x9
     and w28, w0, #1                    // cur_vdn
 

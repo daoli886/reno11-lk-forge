@@ -32,6 +32,7 @@ from pathlib import Path
 
 from keystone import KS_ARCH_ARM64, KS_MODE_LITTLE_ENDIAN, Ks
 
+from core.layout import mov_asm as _mov_asm
 from core.slot_policy import DEFAULT_WORK_SLOT, normalize_slot
 
 ALIAS = 0xFFFF000080000000
@@ -142,6 +143,9 @@ def build_smart_fbgate(
     wdt_sw_ok: bool = False,
     banner_dispatch_bin: int | None = None,
     work_slot: str = DEFAULT_WORK_SLOT,
+    policy_off: int = POLICY_OFF,
+    vol_down_key: int = 6,
+    diag_va: int | None = None,
 ) -> bytes:
     """Assemble smart_fbgate at VA = ALIAS + 0x7D0 (must fit inside 608 B spare_c).
 
@@ -164,9 +168,49 @@ def build_smart_fbgate(
         if banner_dispatch_bin is not None
         else ""
     )
+    # Optional gate-stage diagnostic: a callee-saved register (w22, saved by the
+    # gate prologue) carries the last decision point and is stored to diag_va on
+    # both exits (enter_fb / allow_boot).  w22 is free only when the gate does not
+    # already use it for the boot-mode banner dispatch, so fall back to w20 there.
+    if diag_va is not None:
+        if banner_dispatch_bin is not None:
+            raise ValueError("gate stage diag requires banner_dispatch_bin=None (w22 is the stage reg)")
+        _dg_reg = "w22"
+        _dg_base = diag_va & ~0xFFF
+        _dg_off = diag_va & 0xFFF
+        dg_store = (
+            f"    adrp x11, #{_dg_base}\n"
+            f"    add  x11, x11, #{_dg_off}\n"
+            f"    str  {_dg_reg}, [x11]\n"
+        )
+        # diag_va+4 additionally captures the raw bio_write return value
+        dg_wret = (
+            f"    adrp x11, #{_dg_base}\n"
+            f"    add  x11, x11, #{_dg_off}\n"
+            f"    str  w21, [x11, #4]\n"
+        )
+        # diag_va+8/+12: bdev struct fields [x0,#0x20] (read size) and [x0,#0x38] (write limit)
+        dg_sizes = (
+            f"    adrp x11, #{_dg_base}\n"
+            f"    add  x11, x11, #{_dg_off}\n"
+            f"    ldr  w21, [x19, #0x20]\n"
+            f"    str  w21, [x11, #8]\n"
+            f"    ldr  w21, [x19, #0x38]\n"
+            f"    str  w21, [x11, #12]\n"
+        )
+
+        def _sg(n: int) -> str:
+            return f"    mov {_dg_reg}, #{n}\n"
+    else:
+        dg_store = ""
+        dg_wret = ""
+        dg_sizes = ""
+
+        def _sg(n: int) -> str:
+            return ""
     src = f"""
     // Fast path 1: explicit FASTBOOT boot_mode (0x63) -> enter fastboot immediately
-    cmp w8, #0x63
+{_sg(99)}    cmp w8, #0x63
     b.eq fast_fb
 
     // Save callee-saved regs + 64 B scratch buffer at [sp, #0x30..0x6F]
@@ -175,18 +219,18 @@ def build_smart_fbgate(
     stp x19, x20, [sp, #0x10]
     stp x21, x22, [sp, #0x20]
     {save_bm}
-
+{_sg(1)}
     // Fast path 2: physical emergency override -- Volume-Down (keycode 6) pressed -> enter fastboot
-    mov w0, #6
+    mov w0, #{vol_down_key}
     bl #{ALIAS + BIN_KEY_PRESSED}
-    tbnz w0, #0, enter_fb
+{_sg(20)}    tbnz w0, #0, enter_fb
 
     // Fast path 3: hardware abnormal reset catch
     //   - Unconditional crash reasons: 3 (wdt), 9 (wdt_sw), 10 (wdt_hw), 33 (BR_REBOOT_EXCEPTION)
     //   - Reason 4 (BR_WDT_BY_PASS_PWK): normal software reboot has exp_type==0 && wdt_status==0;
     //     only treat as crash if ram_console_get_exp_type / ram_console_get_wdt_status returns non-zero!
     bl #{ALIAS + BIN_GET_BOOT_REASON}
-    cmp w0, #3
+{_sg(21)}    cmp w0, #3
     b.eq enter_fb
     cmp w0, #9
     b.eq enter_fb
@@ -200,24 +244,25 @@ def build_smart_fbgate(
     str wzr, [sp, #0x50]
     add x0, sp, #0x50
     bl #{ALIAS + BIN_RC_EXP_TYPE}
-    cbz w0, reason_ok
+{_sg(22)}    cbz w0, reason_ok
     ldr w8, [sp, #0x50]
     cbnz w8, enter_fb
     {wdt_block}
 reason_ok:
-
+{_sg(2)}
     // Open the declared work slot and read 32 B POLICY from part@0x7F0000 into [sp, #0x30]
     adr x0, s_lkb
     bl #{ALIAS + BIN_BIO_OPEN}
-    cbz x0, enter_fb
+{_sg(3)}    cbz x0, enter_fb
     mov x19, x0                        // x19 = work-slot handle
+{dg_sizes}
 
     mov x0, x19
     add x1, sp, #0x30
-    movz x2, #0x7F, lsl #16            // 0x7F0000
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     bl #{ALIAS + BIN_BIO_READ}
-    cmp x0, #32
+{_sg(4)}    cmp x0, #32
     b.ne close_lkb_fb
 
     // Validate POLICY: magic == "PLCY" (0x59434C50) && version == 1 && IEEE CRC32
@@ -225,22 +270,22 @@ reason_ok:
     movz w9, #0x4C50
     movk w9, #0x5943, lsl #16
     cmp w8, w9
-    b.ne close_lkb_fb
+{_sg(5)}    b.ne close_lkb_fb
 
     ldr w8, [sp, #0x34]
     cmp w8, #1
-    b.ne close_lkb_fb
+{_sg(6)}    b.ne close_lkb_fb
 
     add x0, sp, #0x30
     mov x1, #0x1C
     bl crc32_fn
     ldr w9, [sp, #0x4C]
     cmp w0, w9
-    b.ne close_lkb_fb
+{_sg(7)}    b.ne close_lkb_fb
 
     // Channel A: one-shot boot_ticket at POLICY+0x10 ([sp, #0x40])
     ldr w20, [sp, #0x40]
-    cbz w20, check_autoboot
+{_sg(8)}    cbz w20, check_autoboot
 
     // Consume ticket FIRST (decrement, recompute CRC32, persist to work_slot@0x7F0000)
     sub w20, w20, #1
@@ -252,27 +297,28 @@ reason_ok:
 
     mov x0, x19
     add x1, sp, #0x30
-    movz x2, #0x7F, lsl #16
+    {_mov_asm("x2", policy_off)}
     mov x3, #32
     bl #{ALIAS + BIN_BIO_WRITE}
     mov x21, x0                        // save bytes written
-    mov x0, x19
+{dg_wret}    mov x0, x19
     bl #{ALIAS + BIN_BIO_CLOSE}
-    cmp x21, #32
+{_sg(9)}    cmp x21, #32
     b.ne enter_fb                      // fail-closed if tearing ticket failed!
-    b allow_boot
+{_sg(10)}    b allow_boot
 
 check_autoboot:
+{_sg(11)}
     // Save POLICY flags (w20) then close the work slot
     ldr w20, [sp, #0x38]
     mov x0, x19
     bl #{ALIAS + BIN_BIO_CLOSE}
-    tbz w20, #1, enter_fb              // FLAG_AUTO_BOOT (bit1) must be set
+{_sg(12)}    tbz w20, #1, enter_fb              // FLAG_AUTO_BOOT (bit1) must be set
 
     // Channel B: A/B-style fallback using stock Android misc@0x800 metadata
     adr x0, s_misc
     bl #{ALIAS + BIN_BIO_OPEN}
-    cbz x0, enter_fb
+{_sg(13)}    cbz x0, enter_fb
     mov x19, x0                        // x19 = misc handle
 
     mov x0, x19
@@ -283,7 +329,7 @@ check_autoboot:
     mov x21, x0
     mov x0, x19
     bl #{ALIAS + BIN_BIO_CLOSE}
-    cmp x21, #32
+{_sg(14)}    cmp x21, #32
     b.ne enter_fb
 
     // Validate misc: magic @+0x04 == "BCAB" (0x42414342) && IEEE CRC32(misc[0:28]) == @+0x1C
@@ -291,39 +337,39 @@ check_autoboot:
     movz w9, #0x4342
     movk w9, #0x4241, lsl #16
     cmp w8, w9
-    b.ne enter_fb
+{_sg(15)}    b.ne enter_fb
 
     add x0, sp, #0x30
     mov x1, #0x1C
     bl crc32_fn
     ldr w9, [sp, #0x4C]
     cmp w0, w9
-    b.ne enter_fb
+{_sg(16)}    b.ne enter_fb
 
     // Inspect slot_b metadata byte @+0x0E ([sp, #0x3E]):
     //   bit7 = successful_boot, bits[6:4] = tries_remaining, bits[3:0] = priority
     ldrb w8, [sp, #0x3E]
     and w10, w8, #0xF
-    cbz w10, enter_fb                  // priority == 0 -> unbootable -> enter fastboot
-    tbnz w8, #7, allow_boot            // Android already stamped successful_boot == 1 -> boot!
+{_sg(17)}    cbz w10, enter_fb                  // priority == 0 -> unbootable -> enter fastboot
+{_sg(19)}    tbnz w8, #7, allow_boot            // Android already stamped successful_boot == 1 -> boot!
     ubfx w9, w8, #4, #3                // tries_remaining
     cmp w9, #2
-    b.hs allow_boot                    // tries >= 2 -> still within boot budget -> boot!
-    b enter_fb                         // tries <= 1 -> catch BEFORE Preloader zeros both slots!
+{_sg(19)}    b.hs allow_boot                    // tries >= 2 -> still within boot budget -> boot!
+{_sg(18)}    b enter_fb                         // tries <= 1 -> catch BEFORE Preloader zeros both slots!
 
 close_lkb_fb:
     mov x0, x19
     bl #{ALIAS + BIN_BIO_CLOSE}
 
 enter_fb:
-    ldp x21, x22, [sp, #0x20]
+{dg_store}    ldp x21, x22, [sp, #0x20]
     ldp x19, x20, [sp, #0x10]
     ldp x29, x30, [sp], #0x70
 fast_fb:
     b #{ALIAS + BIN_NOTIFY_FB}
 
 allow_boot:
-    {call_banner}
+{dg_store}    {call_banner}
     ldp x21, x22, [sp, #0x20]
     ldp x19, x20, [sp, #0x10]
     ldp x29, x30, [sp], #0x70

@@ -12,6 +12,38 @@ from core.fbui_pro_parts.symbols import (
 )
 
 
+def emit_fb_boot_stub() -> str:
+    """Menu-only build: keep the dispatcher labels but fail closed on boot events.
+
+    Used when the platform symbols for RAM ``fastboot boot`` / AVB / EFI1 are not
+    ported yet: EVT_FASTBOOT_BOOT returns 0 (caller runs ``fastboot_fail``) and
+    EVT_ISSUE_TICKET is a no-op.  EVT_FASTBOOT_LOGO still claims the screen.
+    """
+    return """
+finish_drawn:
+    adr x0, s_pro_drawn
+    ldr x9, [x19, #{API_INFO}]
+    blr x9
+finish_clean:
+    mov w0, #0
+    b epilogue
+
+evt_fb_logo:
+    mov w0, #1
+    b epilogue
+
+evt_fastboot_boot:
+    b finish_clean
+
+evt_issue_ticket:
+    b finish_clean
+
+    .balign 4
+s_combo_hit: .asciz "COMBO:TICKET_ISSUED"
+    .balign 4
+"""
+
+
 def emit_fb_boot(syms: FbuiProSymbols, work_slot: str) -> str:
     """Emit EVT_FASTBOOT_LOGO, EVT_FASTBOOT_BOOT, RAM bdev, AVB hook, and EVT_ISSUE_TICKET."""
     return f"""
