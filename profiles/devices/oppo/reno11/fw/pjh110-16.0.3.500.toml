@@ -228,10 +228,13 @@ kind = "global"
 sig  = "manual: ram_console base (page 0x13F000+0xc70; exp_type at +0xC)"
 auto = false
 
+# Manual: 0x27E20 logs "HALT: action = %d, reason = %d", runs halt callbacks,
+# then "HALT: spinning forever..." + msr daifset,#2; b .
 [[sym]]
 name = "mtk_halt"
+addr = 0x27E20
 kind = "func"
-sig  = "manual: mtk_arch_reset / halt"
+sig  = "manual: mtk halt loop (HALT action/reason log + spin forever)"
 auto = false
 
 # Manual: writes mode&0xff into TOPRGU-register 0x1C007024; 3 BL callers with modes 3/2/0
