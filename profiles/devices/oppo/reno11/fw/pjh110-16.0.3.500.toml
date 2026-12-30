@@ -170,10 +170,14 @@ kind = "global"
 sig  = "manual: g_fb_base pointer variable (page 0x1CB000+0x178)"
 auto = false
 
+# Manual best-effort: 0x608AC loads the global display context (0x1CE468), reads
+# current geometry, and calls ops->update via 0x5F720; extra x0..x3 args are ignored.
+# Used as full-screen flush until the exact mt_disp_update entry is confirmed on hardware.
 [[sym]]
 name = "disp_update"
+addr = 0x608AC
 kind = "func"
-sig  = "manual: mt_disp_update(x, y, w, h)"
+sig  = "manual: full-screen display update wrapper (ctx -> ops->update); runtime verify"
 auto = false
 
 # Manual: fastboot_publish (0x96FC) prepends nodes to page 0x114000+0x1e0;
@@ -193,22 +197,28 @@ kind = "func"
 sig  = "manual: mtk_detect_key(code) (xref:'detect_key')"
 auto = false
 
+# Safe zeroed BSS placeholders in the fastboot BSS page (0x114000+0x1c4/0x1c8/0x1d0
+# are unreferenced by stock code; page is mapped RW by preloader/LK).
+# debug log stays disabled (NULL pointers), power-key confirm not yet wired; see port notes.
 [[sym]]
 name = "pwr_seq_ptr"
+addr = 0x801141C4
 kind = "global"
-sig  = "manual: power key sequence counter"
+sig  = "manual placeholder: zero BSS word (real pwr_seq counter pending runtime trace)"
 auto = false
 
 [[sym]]
 name = "log_hdr_ptr"
+addr = 0x801141C8
 kind = "global"
-sig  = "manual: LK ring log header"
+sig  = "manual placeholder: zero BSS pointer (debug log hidden until ring-log globals confirmed)"
 auto = false
 
 [[sym]]
 name = "log_buf_ptr"
+addr = 0x801141D0
 kind = "global"
-sig  = "manual: LK ring log buffer"
+sig  = "manual placeholder: zero BSS pointer (debug log hidden until ring-log globals confirmed)"
 auto = false
 
 # Manual: get_boot_reason (0x3AA8) returns *(u32 *)(page 0x114000+0x2c).
