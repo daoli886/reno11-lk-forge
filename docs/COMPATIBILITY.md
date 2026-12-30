@@ -1,0 +1,96 @@
+# Can I Use LK-Forge on My Device?
+
+**Language:** [简体中文](./COMPATIBILITY_zh-CN.md) | English
+
+Before extracting images or setting up a porting workspace, take a few minutes to verify whether your device meets the requirements. LK-Forge modifies the device bootloader, so checking hardware and firmware boundaries upfront saves hours of guesswork and helps prevent avoidable bricks.
+
+> [!CAUTION]
+> Modifying the `lk` bootloader image carries brick risk. If Preloader refuses to boot a modified image and your device has neither an untouched fallback slot nor a proven low-level recovery path, the device may fail to boot. Always back up your stock images first.
+
+## Quick Checklist
+
+Your device is a good candidate for LK-Forge if all four points below hold:
+
+1. **SoC & bootloader**: A MediaTek SoC booting through **Preloader -> Little Kernel (LK) -> Linux / Fastboot**.
+2. **Boot policy**: Your Preloader can boot a modified (or re-signed) `lk` image.
+3. **Recovery safety net**: Dual A/B `lk` slots so one slot stays untouched as a fallback, or a low-level recovery method you have already tested.
+4. **Stock image on hand**: An unmodified stock `lk.img` matching the exact firmware currently installed on the device.
+
+Below is the reasoning behind each requirement.
+
+---
+
+## 1. Architecture & SoC Support
+
+LK-Forge only supports **MediaTek Little Kernel (LK)** platforms. Bootloaders from Qualcomm (ABL/XBL), Samsung Exynos, HiSilicon Kirin, or Unisoc are not supported.
+
+Within MediaTek platforms, 64-bit and 32-bit targets have different levels of tooling support:
+
+| Architecture | Mirror Build & Porting Wizard | Cross-Arch C Slot SDK (`slot_c/`) | Notes |
+|---|---|---|---|
+| **ARM64 (64-bit LK2)** | Full support | Full support | `port_wizard.py`, `build/orchestrate.py`, and the dual-theme boot menu target ARM64 |
+| **ARMv7 (32-bit legacy LK)** | Manual bring-up | Full support | `slot_c/` compiles & emulates ARMv7 modules with decoupled partition storage, while mirror patching is manual |
+
+If you are unsure whether your stock `lk.img` is ARM64 or ARMv7, `python scripts/port_wizard.py init` automatically inspects the MTK container and detects the architecture.
+
+---
+
+## 2. Preloader Boot Chain & Image Signature Verification
+
+A MediaTek device powers up in this order:
+
+```text
+BootROM -> Preloader (BL2) -> Little Kernel (LK) -> Linux / Fastboot
+```
+
+The critical detail is that **Preloader loads and verifies LK before jumping into it**. Most production devices enforce image signature verification inside Preloader (such as MTK CERT2 certificate chains, AVB checks, or vendor boot policies).
+
+Before flashing a patched `lk` image, verify which situation applies to your device:
+
+- **Case A: Your current boot policy accepts an unsigned or self-signed `lk` image** — The mirror image built offline can be flashed directly to the work slot for testing.
+- **Case B: Preloader requires a specific signature format** — You must configure a compatible signing toolchain locally (for example via `LK_FORGE_MTKSIGN` in `.env.local`) to re-sign the output; otherwise Preloader will reject the image at boot.
+- **Case C: Preloader strictly rejects any modified `lk` image and you have no signing or recovery path** — **Do not flash LK-Forge on this device.**
+
+> [!NOTE]
+> LK-Forge is strictly an offline bootloader build, emulation, and modularity platform. It does **not** include exploits to bypass hardware fuses or defeat vendor cryptographic signing.
+
+---
+
+## 3. Why Dual A/B Slots Are Essential
+
+Most modern ARM64 MediaTek devices ship with dual `lk_a` and `lk_b` partitions. LK-Forge asks every porter to explicitly declare two distinct roles in their device profile:
+
+- **Work slot (`work`, recommended default: `lk_a`)**: The only slot where you flash the LK-Forge mirror and hot-swappable slot payload.
+- **Fallback slot (`fallback`, recommended default: `lk_b`)**: Kept 100% stock and **never flashed**.
+
+The reason is practical: if a hook in the work slot misbehaves, hangs, or triggers a watchdog reset, switching back to the untouched stock fallback slot still drops you cleanly into native bootloader `fastboot` so you can inspect crash logs or re-flash.
+
+- **Hard rules**: Never flash the fallback slot, and never touch `preloader` (`preloader_a` / `preloader_b`).
+- **Single-slot (non-A/B) devices**: Older devices with only one `lk` partition have no slot fallback. Do not proceed unless you have already verified a low-level recovery method (such as hardware download mode with a working stock firmware package).
+
+---
+
+## 4. Supported Reference Device vs. Porting a New Device
+
+- **Hardware-verified reference device**: **iQOO Z8 (MT6896)** (`profiles/devices/vivo/iqoo-z8/fw/os5-v24.toml`).
+- **Other MediaTek ARM64 devices**: Use the built-in porting wizard together with your own stock `lk.img` to locate symbols and verified caves.
+
+> [!CAUTION]
+> **Never flash a built image from another device or a different firmware version.** Even minor OTA updates on the same phone shift function offsets and cave locations inside LK. The builder verifies the stock SHA-256 before patching and refuses mismatched inputs.
+
+---
+
+## 5. What You Need Before Starting
+
+Gather these items before starting the porting workflow:
+
+- **Unmodified stock `lk.img`**: Matching your exact installed firmware, kept as a read-only backup on your PC.
+- **Working native `fastboot` connection**: Android Platform-Tools installed, with your device reachable in native bootloader mode (**not** user-space `fastbootd`).
+- **Python 3.11+**: For the offline builder, profile validator, and Unicorn CPU emulation (`pip install -r requirements.txt`).
+- **A disassembler (when porting a new device or firmware)**: **IDA Pro** or **Ghidra** to confirm candidate function addresses and cave executability.
+- **(Optional) LLVM toolchain**: `clang`, `lld`, and `llvm-objcopy` if you want to build freestanding C slot modules under `slot_c/`.
+
+## Next Steps
+
+- Want to understand why LK-Forge splits the bootloader into two zones? Read [**How It Works**](./HOW-IT-WORKS.md).
+- Ready to check your environment and build or port a device? Continue to [**Getting Started & Device Porting**](./PORTING.md).

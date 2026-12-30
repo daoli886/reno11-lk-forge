@@ -1,0 +1,27 @@
+# profiles/devices/vivo/iqoo-z8/device.toml -- iQOO Z8 (vivo / MT6896) shared device profile.
+#
+# Inherited by firmware-specific profiles under fw/*.toml via `extends = "../device.toml"`.
+
+extends = "../../../soc/mt6896.toml"
+schema_version = 2
+
+[slot_policy]
+# Default recommendation: keep lk_b untouched as fallback, iterate on lk_a.
+work     = "lk_a"
+fallback = "lk_b"
+
+[features]
+# Public Block 3A POLICY-aware write guard (sets runtime CAP_WRITE_GUARD in L1ApiTable).
+write_guard = true
+
+[device]
+vendor = "vivo"
+device = "iqoo-z8"
+model  = "iQOO Z8"
+soc    = "MT6896"
+
+[screen]
+width       = 1080
+height      = 2388
+bpp         = 32
+orientation = "portrait"

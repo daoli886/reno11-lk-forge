@@ -1,0 +1,331 @@
+# template-minimal.toml -- Minimal blank device/firmware profile template (zero device remnants).
+#
+# Recommended workflow for a new device:
+#   1. Run `python scripts/port_wizard.py init --stock <lk.img> --vendor <v> --device <d> --fw <ver>`
+#      to generate profiles/devices/<vendor>/<device>/device.toml + fw/<ver>.toml automatically.
+#   2. Run `python scripts/port_wizard.py scan --stock <lk.img> --profile <fw.toml>` (read-only)
+#      to inspect symbol candidates, then verify every symbol in IDA/Ghidra before filling `addr`.
+#
+# Discipline:
+#   - Omitting `addr` means UNKNOWN (fail-closed: builders refuse to emit code using UNKNOWN symbols).
+#   - Never mark `exec_verified = true` without real device/emulation provenance.
+
+schema_version = 2
+
+[slot_policy]
+# Default recommendation: keep lk_b untouched as fallback, iterate on lk_a.
+work     = "lk_a"
+fallback = "lk_b"
+
+[features]
+write_guard = true
+
+[device]
+vendor = "UNKNOWN"
+device = "UNKNOWN"
+model  = "UNKNOWN Device"
+soc    = "UNKNOWN"
+
+[screen]
+width       = 1080
+height      = 2400
+bpp         = 32
+orientation = "portrait"
+
+[image]
+sha256       = "UNKNOWN"
+alias_base   = 0xFFFF000080000000
+payload      = { bin = 0x200, size = 0x0 }
+append_limit = 0x600000
+allow_bin    = [0x200, 0x200]
+# path       = "${WORK_ROOT}/path/to/stock-lk.img"
+
+# ---- Core fastboot & BIO symbols (all UNKNOWN by default; fill `addr` after verification) ----
+[[sym]]
+name = "okay"
+hits = 0
+kind = "func"
+sig  = "xref:'OKAY'"
+auto = true
+
+[[sym]]
+name = "fail"
+hits = 0
+kind = "func"
+sig  = "xref:'FAIL'"
+auto = true
+
+[[sym]]
+name = "info"
+hits = 0
+kind = "func"
+sig  = "xref:'INFO%s'"
+auto = true
+
+[[sym]]
+name = "bio_open_label"
+hits = 0
+kind = "func"
+sig  = "list-walk+strcmp+refcount[null-guarded key]"
+auto = true
+
+[[sym]]
+name = "bio_read"
+hits = 0
+kind = "func"
+sig  = "ldr xR,[x0,#0x68]; br xR"
+auto = true
+
+[[sym]]
+name = "bio_write"
+hits = 0
+kind = "func"
+sig  = "ldr xR,[x0,#0x78]; br xR"
+auto = true
+
+[[sym]]
+name = "bio_close"
+hits = 0
+kind = "func"
+sig  = "atomic dec-triad + ops[0x98] blr + no unlink"
+auto = true
+
+[[sym]]
+name = "memalign"
+hits = 0
+kind = "func"
+sig  = "list-guarded wrapper that swaps argv(p0,p1)"
+auto = true
+
+[[sym]]
+name = "free"
+hits = 0
+kind = "func"
+sig  = "1-instr thunk -> fn(cbz x0; ldp ..,[x0,#-imm])"
+auto = true
+
+[[sym]]
+name = "dl_base"
+hits = 0
+kind = "global"
+sig  = "pair: ldr x,[base,#0xd0] + ldr w,[base,#0x140]"
+auto = true
+
+[[sym]]
+name = "dl_size"
+hits = 0
+kind = "global"
+sig  = "pair: ldr x,[base,#0xd0] + ldr w,[base,#0x140]"
+auto = true
+
+[[sym]]
+name = "dl_max"
+hits = 0
+kind = "global"
+sig  = "pair: str w,[base,#0xd8] next to dl_base store"
+auto = true
+
+# ---- Manual platform & L1 API display/runtime symbols (UNKNOWN until verified) ----
+[[sym]]
+name = "wdt_base"
+kind = "imm"
+sig  = "manual: TOPRGU watchdog MMIO base VA (from DT)"
+auto = false
+
+[[sym]]
+name = "gd_ptr"
+kind = "global"
+sig  = "manual: g_gd global descriptor pointer"
+auto = false
+
+[[sym]]
+name = "fbbase_ptr"
+kind = "global"
+sig  = "manual: g_fb_base framebuffer pointer"
+auto = false
+
+[[sym]]
+name = "disp_update"
+kind = "func"
+sig  = "manual: mt_disp_update(x, y, w, h)"
+auto = false
+
+[[sym]]
+name = "varlist_ptr"
+kind = "global"
+sig  = "manual: fastboot varlist head pointer"
+auto = false
+
+[[sym]]
+name = "key_pressed"
+kind = "func"
+sig  = "manual: mtk_detect_key(code)"
+auto = false
+
+[[sym]]
+name = "pwr_seq_ptr"
+kind = "global"
+sig  = "manual: power key sequence counter"
+auto = false
+
+[[sym]]
+name = "log_hdr_ptr"
+kind = "global"
+sig  = "manual: LK ring log header"
+auto = false
+
+[[sym]]
+name = "log_buf_ptr"
+kind = "global"
+sig  = "manual: LK ring log buffer"
+auto = false
+
+[[sym]]
+name = "boot_reason_ptr"
+kind = "global"
+sig  = "manual: LK boot_reason global"
+auto = false
+
+[[sym]]
+name = "rc_base"
+kind = "global"
+sig  = "manual: key runtime counter base"
+auto = false
+
+[[sym]]
+name = "mtk_halt"
+kind = "func"
+sig  = "manual: mtk_arch_reset / halt"
+auto = false
+
+[[sym]]
+name = "set_nonrst2"
+kind = "func"
+sig  = "manual: set_nonrst2(mode)"
+auto = false
+
+[[sym]]
+name = "current_time"
+kind = "func"
+sig  = "manual: current_time() ms tick"
+auto = false
+
+# ---- Boot / UEFI / RAM fastboot-boot symbols (UNKNOWN until verified) ----
+[[sym]]
+name = "mblock_alloc"
+kind = "func"
+sig  = "manual: mblock_alloc"
+auto = false
+
+[[sym]]
+name = "vmm_alloc_physical"
+kind = "func"
+sig  = "manual: vmm_alloc_physical"
+auto = false
+
+[[sym]]
+name = "kernel_aspace"
+kind = "global"
+sig  = "manual: LK kernel vmm_aspace_t*"
+auto = false
+
+[[sym]]
+name = "avb_ops"
+kind = "global"
+sig  = "manual: AvbOps*"
+auto = false
+
+[[sym]]
+name = "va2pa"
+kind = "func"
+sig  = "manual: kvaddr_to_paddr(va)"
+auto = false
+
+[[sym]]
+name = "decompress_kernel"
+kind = "func"
+sig  = "manual: decompress_kernel"
+auto = false
+
+[[sym]]
+name = "smc_stub"
+kind = "func"
+sig  = "manual: ATF SMC trampoline"
+auto = false
+
+[[sym]]
+name = "boot_jump"
+kind = "func"
+sig  = "manual: arch_chain_load / boot_jump"
+auto = false
+
+[[sym]]
+name = "efi_mailbox_va"
+kind = "imm"
+sig  = "manual: 64-byte EFI handoff mailbox VA"
+auto = false
+
+[[sym]]
+name = "smc_boot_fid"
+kind = "imm"
+sig  = "manual: MTK ATF SiP boot jump FID"
+auto = false
+
+[[sym]]
+name = "uefi_kernel_pa"
+kind = "imm"
+sig  = "manual: ARM64 kernel load PA"
+auto = false
+
+[[sym]]
+name = "uefi_kernel_va"
+kind = "imm"
+sig  = "manual: ARM64 kernel load VA"
+auto = false
+
+[[sym]]
+name = "uefi_dtb_pa"
+kind = "imm"
+sig  = "manual: DTB load PA"
+auto = false
+
+[[sym]]
+name = "uefi_dtb_va"
+kind = "imm"
+sig  = "manual: DTB load VA"
+auto = false
+
+[[sym]]
+name = "fb_boot_stage_min"
+kind = "imm"
+sig  = "manual: RAM fastboot-boot minimum staging window"
+auto = false
+
+[[sym]]
+name = "fb_boot_stage_max"
+kind = "imm"
+sig  = "manual: RAM fastboot-boot maximum staging window"
+auto = false
+
+[cave]
+name          = "unverified_placeholder"
+bin           = 0x0
+end           = 0x0
+status        = "INFERRED"
+src           = "template"
+exec_verified = false
+provenance    = "UNVERIFIED: run port_wizard.py init/scan and confirm executability"
+
+[arena]
+carrier = "lk_subimage:mods"
+ram_va  = 0xFFFF000080600000
+size    = 0x400000
+block   = 0x200000
+align   = 8
+
+[fastboot]
+# register = 0x0  # UNKNOWN
+
+[module]
+magic = "STG1RUN"
+fixed = true

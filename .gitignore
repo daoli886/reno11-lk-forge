@@ -1,0 +1,35 @@
+# 大二进制不进版本库（本地镜像路径由 .env.local 指定）
+*.img
+*.bin
+*.fd
+*.Fv
+*.tar.gz
+*.7z
+*.zip
+*.elf
+
+# 本地机密/环境配置（不上 GitHub）
+.env.local
+.env.*.local
+
+# 构建与临时输出
+out/
+slot_c/out/
+*.o
+*.sltx
+build/out*/
+logs/serial_*.log
+logs/*.bin
+tmp-assets/
+__pycache__/
+*.pyc
+.v2recon/
+
+# IDA databases / derived analysis artifacts
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til

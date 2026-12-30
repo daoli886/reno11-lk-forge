@@ -1,0 +1,303 @@
+{
+ "schema": 2,
+ "updated": "2026-12-29",
+ "coordinate": "bin = file - 0x200 ; VA = bin + 0xFFFF000080000000 ; arena 用 VA",
+ "image_sha256": "d44c469afa34197839131039f6fe9a7d59c74079e1054c5de20cf2b640e35a24",
+ "allow_bin": [
+  512,
+  860328
+ ],
+ "note": "唯一地址权威（forge 冻结）。模块落点只在 module_arena 内分配；镜像内只有 bootstrap 需要 exec_verified。新增区间必须带 owner 与 source。两区加载器落点见 two_zone_loader：常驻 boot_slot_ui 落在 s6_main (0xC90..0x1000, <=880 B)，而 host-staged slotrun (STG1RUN, 1417 B) 经 fastboot stage + oem stg1 投递至 RAM，严禁塞入 bootstrap (616 B) 或 spare_b。",
+ "two_zone_loader": {
+  "resident_loader": {
+   "name": "boot_slot_ui",
+   "builder": "core/v24_patches.py::build_boot_slot_ui",
+   "region": "s6_main",
+   "bin_hex": "0xC90..0x1000",
+   "capacity_bytes": 880,
+   "measured_bytes_lk_a": 880,
+   "measured_sha256_lk_a": "b033f0f50aa6a68be61104255d67d862b23ffbd10d639cb718c686446552c295",
+   "entry_offsets": {
+    "early_boot": "0x00",
+    "boot_logo": "0x04",
+    "ui_tick": "0x08"
+   },
+   "note": "现行 v24 两区常驻加载器唯一官方镜内落点；超出 880 B 会覆盖 bin@0x1000 活代码，构建硬拒绝。"
+  },
+  "host_staged_slotrun": {
+   "name": "slotrun_stg1",
+   "builder": "core/m3_payloads.py::build_slotrun_payload",
+   "carrier": "ram_download_buffer (fastboot stage + fastboot oem stg1 r)",
+   "mirror_cave": null,
+   "measured_bytes_lk_a": 1417,
+   "measured_sha256_lk_a": "477a6560a3734417115aed67523add162d036d77c51be560669b291472bd8b9c",
+   "note": "STG1RUN 载荷只通过主机热投递到 RAM 下载缓冲执行，绝不写入镜像内 bootstrap (616 B) 或 spare_b (1924 B) 洞。"
+  },
+  "runtime_readback_exclusions": [
+   {
+    "name": "fku1_verify_ring",
+    "file_hex": "0x606000..0x608000",
+    "note": "LK 开机验签时写入自身分区的 FKU1/BVK1 运行期记录环；冷启动后回读全量分区校验 SHA-256 时应排除该区间。"
+   }
+  ]
+ },
+ "regions": [
+  {
+   "name": "vectors",
+   "bin_start": 0,
+   "bin_end": 824,
+   "kind": "reserved",
+   "exec_role": "none",
+   "exec_verified": false,
+   "owner": "vendor",
+   "source": "stock layout"
+  },
+  {
+   "name": "bootstrap",
+   "bin_start": 2608,
+   "bin_end": 3224,
+   "kind": "free",
+   "exec_role": "bootstrap",
+   "exec_verified": true,
+   "owner": null,
+   "source": "profile:cave（真机验证可执行）",
+   "length": 616,
+   "note": "stage1 bootstrap 实占（code 608 B = 0xA30..0xC90；区间留 8 B 余量到 0xC98）"
+  },
+  {
+   "name": "spare_a",
+   "bin_start": 824,
+   "bin_end": 1397,
+   "bin_hex": "0x338..0x575",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": true,
+   "owner": "forge",
+   "source": "rev35b/m3 fetch 块真机执行（OS5）：m3（0fdc3580…）在 b 槽现役时，fetch handler 于 bin 0x338..0x575 执行——fetch:lk_b 全量 84 块零失败、16.74 MB/s、回读逐字节 == m3（logs/FLASH-20261222-m3-fbui.md §2）；a2（41931b0e…）同落位同源。2026-12-23 裁决 #8-A 补证并收窄：原 0x575..0x600 尾段无任何执行证据，从区间移除，不许据本条在那里放代码（基座 U1/U3『缺真机 0x338 探针』由本条闭合）。",
+   "length": 573,
+   "note": "exec 证据只覆盖 fetch 块本体 573 B（= modules/os5-fetch/manifest.toml size=573，fetch_block.bin 实测 573 B；旧文档写 0x338..0x574 系 off-by-one）。区间即证据：尺寸与落位与真机执行的那份块严格一致。"
+  },
+  {
+   "name": "spare_b",
+   "bin_start": 6976,
+   "bin_end": 8900,
+   "bin_hex": "0x1B40..0x22C4",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "forge",
+   "source": "接管声明（红队 B2 闭合）：本区间在旧手搓谱系台账里有两份互斥归属 —— 主仓 tools/claims.json #76/#117（fetchfast rev81：bin 0x187C..0x1AD8）与 #120/#123（UI 菜单 / adb-shell：0x1B3D..0x2364）。本轮裁决：**这两条只适用于已封存的手搓谱系镜像**；lk-generalized 从 0x1B40 起接管 0x1B40..0x22C4（紧接现役件快 fetch 块末尾 0x1B3D，4 对齐后第一个空位）。0x187C..0x1B3D 仍然归 fetchfast（现役件活代码），本线一个字节都不碰 —— 见下面的 live_fetch_0x187C 条目。实测基座：stock d44c469a（该段全零）与 proven 7cf11fc9（该段全零）两份都测过；现役件 66f0f8a5 在该段同样全零（红队 §2.1 与本轮复算一致）。执行证据分档：0x1B40..0x2000 与 0x2000..0x22C4 都只有\"同 2 MiB 块可执行\"推断【推测】（真机直接证据止于 0x1B3D 之前的快 fetch 块）；本区间**跨 bin 0x2000 页边界**，故不能再说\"只依赖一页\"，只依赖\"这一块\"。",
+   "length": 1924,
+   "note": "1,924 B = 0x784；bin 0x1B40..0x22C4。落在现役件快 fetch 块（0x187C..0x1B3D）之后，与它零重叠；与 os5-fetch(0x338)/stage1(0xA30)/live_oem(0x680)/live_fn_0x580 也都零重叠。模块内部两段已知\"数据被当指令解码\"的假引用目标（0x1D28 等，模块相对 +0x4AC）在 bin 0x21EC 一带，发射器把模块相对 0x464..0x4C4 的空档保持全零（g_bv R1 有断言）。",
+   "exec_evidence": {
+    "tier": "inferred",
+    "why": "布尔 true 会与 source 里的【推测】自相矛盾（红队原话：\"自我盖章的机器形态\"）。本字段改成三档字符串：true / \"inferred\" / false —— 只有 true 才是\"有直接真机执行证据\"。",
+    "direct_device_evidence": "止于 bin 0x1B3D：现役 b 槽件 66f0f8a5… 的快 fetch 块（0x1000..0x1B3D，619 B）【真机】跑过 fetch 全量读 lk_b 84 块零失败（logs/FLASH-20261222-m3-fbui.md §2）。本区间 0x1B40 起**没有**任何真机执行记录。",
+    "basis": "块级推理：整个 lk 载荷在同一个 2 MiB 块内，该块整体是代码（段表第 1 段 RO+X，hi ≤ 0x85000 已在 fbui_cave_scan 的 E2 里核过）；0x1B3D..0x2400 在该块内且本件在该段无任何引用（Z2/Z3/Z4/Z5 全 0，见 tools/fbui_cave_scan.py 的三个子窗口）。出处：logs/REDTEAM-20261224-m3.md §2.4（B3）——\"我**接受**它作为上机理由，但要求它进放行单的'失败模式'栏，不进'已证'栏\"。（注：本轮指派里引的\"红队 §8.4\"在该文件里不存在——全文只有 §0–§7，B3 的块级推理在 §2.4，闭合条件在 §5 表 B3 行。）",
+    "放行依据": "不是本字段，是放行单：logs/AGENT-base-m0m1-20261223.md §M3.1-4 的\"失败模式 · B3\"栏+ \"失败 ⇒ 先拉 expdb\" 顺序 + 回退命令（已 dryrun）。本字段只回答\"能不能分配\"。",
+    "allocator_note": "builds/plan.py 的 claim_verified_exec() 是 bool(...)：非空字符串照样算\"可分配\"，所以流水线行为不变（plan/orchestrate 实测 rc=0）。这条是**故意的**：分配 = 地址问题，上机 = 放行单问题，两者不许混在一个布尔值里。"
+   }
+  },
+  {
+   "name": "spare_b_tail",
+   "bin_start": 8920,
+   "bin_end": 9216,
+   "bin_hex": "0x22D8..0x2400",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": false,
+   "owner": null,
+   "source": "profile:cave（未验证可执行）——与 spare_b 同一物理洞的尾段",
+   "length": 296,
+   "note": "0x22D8..0x2400（296 B）无执行证据：不下放 exec，不参与 bootstrap 分配。前 20 B（0x22C4..0x22D8）本轮切给 `pwrkey_stub`（电源键 handler）—— 实测该 20 B 在基座与现役件里都是全零（本轮从字节核过）。"
+  },
+  {
+   "name": "fbdraw_stub",
+   "bin_start": 1448,
+   "bin_end": 1664,
+   "bin_hex": "0x5A8..0x680",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "modules.fbdraw",
+   "length": 216,
+   "source": "本轮实施（接管 fb 入口那次 logo 绘制）：bin 0x5A8..0x680 在基座 proven 7cf11fc9 与现役件上都实测全零（零游程 0x5A8..0x680=216 B），起点 4 对齐。执行证据与 spare_b/spare_c 同档【推测】：整段 lk 载荷在同一 2 MiB 块内且该块 RO+X。",
+   "note": "216 B：蹦床实测 ~30 条指令（保存 4 + bl fbauto_main + cbz + 两次 add/blr + 恢复 5 + ret + 尾跳 stock）。`region` 钉位，防 first-fit 挪走（`b 0x74D28` 是 PC 相对，落点动就错）。",
+   "exec_evidence": {
+    "tier": "inferred",
+    "why": "无直接真机执行记录：只有『同一 2 MiB 块 RO+X』的块级推理（与 spare_b 同档）。",
+    "basis": "块级推理；该段在基座与现役件上实测全零。",
+    "放行依据": "不是本字段：放行单见 docs/REPORT-fbui-takeover.md §6。"
+   }
+  },
+  {
+   "name": "pwrkey_stub",
+   "bin_start": 8900,
+   "bin_end": 8920,
+   "bin_hex": "0x22C4..0x22D8",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "modules.pwrkey",
+   "length": 20,
+   "source": "本轮实施（电源键拦截）：落点是**动作表项之后紧邻的第一段零**（实测 0x22C4..0x2400 全零），起点 4 对齐。执行证据与 spare_b/spare_c 同档【推测】：整段 lk 载荷在同一 2 MiB 块内且该块 RO+X；`bin 0x22C4` 的 20 B 由本模块发射器现算（adrp 依赖落点，不许写死）。",
+   "note": "20 B = 0x22C4..0x22D8（5 条指令：adrp / ldr w / add / str w / ret）。它必须落在 4 对齐且 adrp 立即数按落点现算；`region` 钉位保证 first-fit 不会把它挪走。",
+   "exec_evidence": {
+    "tier": "inferred",
+    "why": "无直接真机执行记录：只有『同一 2 MiB 块 RO+X』的块级推理（与 spare_b 同档同源）。",
+    "direct_device_evidence": "无。真机直接证据止于 bin 0x1B3D 之前的快 fetch 块。",
+    "basis": "块级推理；且本区间在基座 proven 7cf11fc9 与现役件 23632fb2 上都实测全零。",
+    "放行依据": "不是本字段：放行单必须写失败模式与『失败 ⇒ 先拉 expdb』，见 docs/REPORT-pwrkey.md §5。"
+   }
+  },
+  {
+   "name": "spare_c",
+   "bin_start": 2000,
+   "bin_end": 2608,
+   "bin_hex": "0x7D0..0xA30",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "modules.fbauto",
+   "source": "本轮实测（proven 7cf11fc9）：bin 0x7CD..0xA30 是 611 B 全零连续段；声明起点取 0x7D0 （4 对齐——A64 指令必须 4 字节对齐，0x7CD 会让模块第一条指令错位；builds/plan.py 有 4 对齐拒绝兜底）。相邻 live_oem 0x680..0x7CD 是【真机】验证过的 oem 命令体；本区间与 spare_b 同一档推理：整段 lk 载荷在同一个 2 MiB 块内且该块 RO+X ⇒【推测】可执行。注意：bin 0xEEC 是一个**被引用**的串（stage1 的 +0x20C/+0x220/+0x230/+0x248 四处 `adrp/add #0xeec` 用它做自证串），所以零段不能一路吃过去 —— 0xA30 之后另有 bootstrap/stage1。",
+   "length": 608,
+   "note": "608 B = 0xA30-0x7D0（实测零段 0x7CD..0xA30 去掉 3 B 对齐前缀后的全部）。整段声明（而不是像上一版那样只声明到 0x9C0）之所以安全：`stage1` 的 manifest 现在把 `region = \"bootstrap\"` 钉死在自己那一档，first-fit 不再可能把 608 B 的它塞进本洞；两条拒绝（`region` 命中 / 4 对齐）都在 builds/plan.py 里。 【2026-12-25 S6 轮】本区间被 S6 切走 `0x7D0..0xA30`（s6_tramp 0x7D0..0x810 + s6_tail 0x810..0xA30），整段 `0x7D0..0xA30` 在三份同族件上实测 0/608 全零。两条 free 区间**有意重叠**：S6 构建用 `region` 钉位取它，fbauto 谱系仍能在 spare_c 里按 first-fit 拿到 608 B（`gates/g_fbauto.py` 不回归）；两者永不进同一次构建。",
+   "exec_evidence": {
+    "tier": "inferred",
+    "why": "没有直接真机执行记录：只有\"同一 2 MiB 块 RO+X\"的块级推理（与 spare_b 同档、同一份出处）。",
+    "direct_device_evidence": "无。真机直接证据止于 bin 0x7CD 之前：live_oem 0x680..0x7CD 的 oem 命令体在 b 槽真机跑过（oem panic@0x720 / oem stg1@0x750 等，见 live_oem_0x680 条目）。",
+    "basis": "块级推理：lk 载荷在同一个 2 MiB 块内且该块整体是代码（段表第 1 段 RO+X）；本段在 proven 7cf11fc9 与 stock d44c469a 两份基座上实测都是全零（本轮复跑）。",
+    "放行依据": "不是本字段：放行单必须写\"失败模式\"与\"失败 ⇒ 先拉 expdb\"，见 docs/REPORT-fbauto.md §放行。"
+   }
+  },
+  {
+   "name": "s6_tramp",
+   "bin_start": 2000,
+   "bin_end": 2064,
+   "bin_hex": "0x7D0..0x810",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": true,
+   "owner": "modules.s6",
+   "length": 64,
+   "source": "S6 钩子蹦床（`bin 0x7b48` 原 `bl 0x74D28` → `bl <tramp>`）。执行证据 = **真机**：同一段（0x7D0 起）在 b 槽现役件里放过旧版 fbauto 装载器，被 fb 线程真实调到并跑完（fbauto 常驻轮 `23632fb2`；同落点族的真机记录见 `logs/FLASH-20261222-m3-fbui.md`）；该段在三份同族件（`fc84d03d` / `4c81e3d9` / `ef1a7fa1`）都实测全零 880 B。",
+   "note": "64 B = 16 条（stp/ldp 5 对 + `bl main` + `bl 原 logo` + ret）。前面 `0x7c8` 是串 `\"1: rw\"` 的尾巴，不许越界往前。本区间是 `spare_c` 的子区间。"
+  },
+  {
+   "name": "s6_tail",
+   "bin_start": 2064,
+   "bin_end": 2608,
+   "bin_hex": "0x810..0xA30",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "modules.s6",
+   "length": 546,
+   "source": "S6 的 CRC32 + 走表 + 分区名串。执行证据 =【离线·段边界 + 邻段真机】：本件 `.text` = `[0, 0x87000)` 只读可执行（镜像 bin 0x2d8 的边界字面量 = `0xFFFF000080087000`；bin 0x87000 起是 `\"hwver\"` 等 rodata 串）⇒ 本区间在其中；**同洞邻段 `0x7d0` 由旧 fbauto 装载器真机跑过**（同一条平文本洞，中间无页边界）；整段 0x7D0..0xA30 在 `fc84d03d`/`4c81e3d9`/`ef1a7fa1` 三件上实测 0/608 全零。",
+   "note": "546 B = 上限（领导 2026-12-25 §17 批准把 0x96A..0xA30 的 198 B 并入本区间）：现用 370 B（CRC32 72 + 走表 292 + 分区名串 6），余 176 B。原定落点 0xB3E10 实测落在 .rodata（RO/NX）⇒ 作废；0x1B40 那 346 B 是 bv 本体（首 16 B 含 'BVK1'×2）⇒ 也作废。"
+  },
+  {
+   "name": "s6_main",
+   "bin_start": 3216,
+   "bin_end": 4096,
+   "bin_hex": "0xC90..0x1000",
+   "kind": "free",
+   "exec_role": "spare",
+   "exec_verified": "inferred",
+   "owner": "modules.s6",
+   "length": 880,
+   "source": "S6 stage-0 主体（武装狗 → bio_open/bio_read → 头部校验 → 补丁表两遍 → 走表 → 跳/返回）。执行证据 =【离线·段边界】：`.text` = `[0, 0x87000)`（同上边界字面量），且两侧都是活代码（0xC88 是上一函数的 `ret`，0x1000 是 `sub sp,#0x20 / stp x28,x30` 序言）；本区间在 `fc84d03d`/`4c81e3d9`/`ef1a7fa1` 三件上实测 0/880 全零。",
+   "note": "880 B = 0x370 是**硬上限**（领导 2026-12-25 §13 实测）：越 1 B 就压到 0x1000 的活代码；发射器与 `gates/g_s6.py` 都按这个上限 REFUSE。本区间前 8 B（0xC90..0xC98）落在 `bootstrap` 条目声明的**余量**里（stage1 实占 0xA30..0xC90，608 B 整），两边永不重叠写。"
+  },
+  {
+   "name": "fb_dispatch",
+   "bin_start": 21408,
+   "bin_end": 22272,
+   "kind": "code",
+   "exec_role": "vendor",
+   "exec_verified": true,
+   "owner": "vendor",
+   "source": "stock fastboot dispatch"
+  },
+  {
+   "name": "fsm_area",
+   "bin_start": 524288,
+   "bin_end": 561152,
+   "kind": "data",
+   "exec_role": "none",
+   "exec_verified": false,
+   "owner": "vendor",
+   "source": "stock strings/state"
+  },
+  {
+   "name": "module_arena",
+   "bin_start": 2153775104,
+   "bin_end": 2157969408,
+   "kind": "arena",
+   "exec_role": "module",
+   "exec_verified": "runtime",
+   "owner": "core.loader",
+   "source": "profile:[arena]（2 MiB 对齐的 RAM 区，运行期 make_exec）"
+  },
+  {
+   "name": "free_in_bootstrap",
+   "owner": "forge",
+   "bin": [
+    3224,
+    3328
+   ],
+   "bin_hex": "0xC98..0xD00",
+   "length": 104,
+   "status": "free",
+   "executable_proven": true,
+   "note": "bootstrap 洞余量：可给第二个 bootstrap 模块（如 selftest）顺序紧排",
+   "source": "ADDRMAP#1",
+   "bin_start": 3224,
+   "bin_end": 3328
+  },
+  {
+   "name": "live_fetch_0x187C",
+   "bin_start": 6268,
+   "bin_end": 6973,
+   "bin_hex": "0x187C..0x1B3D",
+   "kind": "code",
+   "exec_role": "occupied",
+   "exec_verified": true,
+   "owner": "legacy",
+   "length": 705,
+   "source": "现役 b 槽件 66f0f8a5…（= proven 7cf11fc9 + logooff）在该段有 619 个非零字节的快 fetch 块，且【真机】跑过（fetch 全量读 lk_b 84 块零失败，logs/FLASH-20261222-m3-fbui.md §2）。stock/proven 之外的这一段是手搓谱系插进去的代码，本线**只读不写**。",
+   "note": "红队 B1：这一段是\"刷 M2 件会删掉的东西\"。本条目的作用就是把\"谁都不能落在这里\"写进落位器可读的数据里（kind=code 的条目会参与 overlap 检查）。stock d44c469a 在该段全零；proven/现役件有代码。"
+  },
+  {
+   "name": "live_oem_0x680",
+   "bin_start": 1664,
+   "bin_end": 1997,
+   "bin_hex": "0x680..0x7CD",
+   "kind": "code",
+   "exec_role": "occupied",
+   "exec_verified": true,
+   "owner": "legacy",
+   "length": 333,
+   "source": "现役 b 槽件 / proven 里的 `oem` 命令实现（含 \"oem stg1\" 注册与 \"oem panic\"、\"stg1: magic\" 串）：stage 载荷投递的唯一通道。stock 该段全零；本线只读不写（红队 B1 的另一半）。",
+   "note": "串位置【离线】实测：oem panic@0x720/0x740、oem stg1@0x750、stg1: magic@0x776（proven 与 66f0f8a5 逐字节同）。"
+  },
+  {
+   "name": "live_fn_0x580",
+   "bin_start": 1408,
+   "bin_end": 1448,
+   "bin_hex": "0x580..0x5A8",
+   "kind": "code",
+   "exec_role": "occupied",
+   "exec_verified": true,
+   "owner": "legacy",
+   "length": 40,
+   "source": "现役 b 槽件 / proven 里一段 40 B 的手搓谱系函数（stp/mov/adrp/bl/bl/ldp/ret），stock 该段全零。本线只读不写。",
+   "note": "本条是超集对账时发现、M2 报告里没有的第三段（红队 §2.1(d) 的 cluster 现读）。"
+  }
+ ],
+ "image_sha256_also": [
+  "7cf11fc934d001751a27c3b595ded845884b397fe25c90d1eaee5b8c1530df3e",
+  "fc84d03d80cfd41cf601e0bd50ece6628d0401afe4b0ff73bf17adf64d96b571"
+ ],
+ "image_sha256_also_note": "第二份被认可的基座 = proven（现役 b 槽件 66f0f8a5… 的直接上游）。为什么要两份：z8.toml 谱系从 stock 重做（已有产物 sha 记录），z8-integrated.toml 谱系必须从 proven 起（否则会删掉现役件独有的 oem/stg1 通道与快 fetch 块，见 logs/REDTEAM-20261224-m3.md §4.1）。本台账的每条区间都在**两份基座上各测过一次**：本文件里 spare_b/spare_b_tail/live_* 四条的 source 写明实测基座。第三份（2026-12-27「v2 上机包」轮）认可的基座 = lk-generalized 的 z8-int-bv-armed-r3.img（fc84d03d…，2,772,992 B）：本轮 v2 上机包的七件补丁以它为基座（任务书点名 sha，开工时 sha256sum 复跑一致）。本轮**在这第三份基座上**逐段实测过要用到的区间：spare_c bin 0x7D0..0xA30 = 608 B 全零、spare_b_tail bin 0x22D8..0x2400 = 296 B 全零、向量槽洞 bin 0x1348..0x1380 = 56 B 全零、pwrkey_stub bin 0x22C4..0x22D8 = 20 B 全零（测量命令与输出见 lk-forge/build/out-v2/BUILD-v2.log §0b）。只加不删：未改任何既有区间、未改任何 exec_verified —— spare_c 仍是 \"inferred\"，因为 s6_tramp 那条真机证据（fbauto 常驻轮 23632fb2）只覆盖 0x7D0..0x810（64 B），**不覆盖** s6_tail 的 0x810..0xA30。"
+}

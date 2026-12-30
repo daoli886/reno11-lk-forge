@@ -1,0 +1,423 @@
+# z8-v22-public —— iQOO Z8 (MT6896 / OS5) 公开基础补丁集
+#
+# 本文件包含公开平台能力：
+#   1) 符号表与空间声明（[[sym]] / [cave] / [arena] / [fastboot]）
+#   2) 快 fetch 注册（B1..B5）
+#   3) FIXA 看门狗兜底双蹦床 + stg1 还狗（T1+T2）
+#   4) fetch 失败命名出口 stub（fetch:badargs）
+#
+# 构建示例：
+#   python build/orchestrate.py --profile profiles/z8-v22-public.toml --base <stock.img> --out out/lk-forged.img
+
+schema_version = 2
+
+[slot_policy]
+# Default recommendation: keep lk_b untouched, iterate on lk_a.
+work     = "lk_a"
+fallback = "lk_b"
+
+[image]
+sha256       = "d44c469afa34197839131039f6fe9a7d59c74079e1054c5de20cf2b640e35a24"
+alias_base   = 0xFFFF000080000000
+payload      = { bin = 0x200, size = 0xD20A8 }
+append_limit = 0x600000
+allow_bin    = [0x200, 0xD20A8]
+path         = "${WORK_ROOT}/iqooz8-uefi-2026-11-02/tmp-assets/z8-os5/lk-os5.img"
+
+[[sym]]
+name = "okay"
+addr = 0x5038
+hits = 1
+kind = "func"
+sig  = "xref:'OKAY'"
+auto = true
+
+[[sym]]
+name = "fail"
+addr = 0x5000
+hits = 1
+kind = "func"
+sig  = "xref:'FAIL'"
+auto = true
+
+[[sym]]
+name = "info"
+addr = 0x4F60
+hits = 1
+kind = "func"
+sig  = "xref:'INFO%s'"
+auto = true
+
+[[sym]]
+name = "bio_open"
+hits = 2
+kind = "func"
+sig  = "list-walk+strcmp+refcount"
+auto = true
+
+[[sym]]
+name = "bio_read"
+addr = 0x6A518
+hits = 1
+kind = "func"
+sig  = "ldr xR,[x0,#0x68]; br xR"
+auto = true
+
+[[sym]]
+name = "memalign"
+addr = 0x6B5A4
+hits = 1
+kind = "func"
+sig  = "list-guarded wrapper that swaps argv(p0,p1)"
+auto = true
+
+[[sym]]
+name = "free"
+addr = 0x6B650
+hits = 1
+kind = "func"
+sig  = "1-instr thunk -> fn(cbz x0; ldp ..,[x0,#-imm])"
+auto = true
+
+[[sym]]
+name = "fb_state"
+addr = 0x801020A0
+hits = 1
+kind = "global"
+sig  = "ldr w,[page,#0xa0]; cmp w,#1"
+auto = true
+
+[[sym]]
+name = "fb_ctx"
+addr = 0x801020B8
+hits = 1
+kind = "global"
+sig  = "slot #0xb8 -> >=2 vtable offsets dispatched by blr"
+auto = true
+
+[[sym]]
+name = "dl_base"
+addr = 0x801020D0
+hits = 1
+kind = "global"
+sig  = "pair: ldr x,[base,#0xd0] + ldr w,[base,#0x140]"
+auto = true
+
+[[sym]]
+name = "dl_size"
+addr = 0x80102140
+hits = 1
+kind = "global"
+sig  = "pair: ldr x,[base,#0xd0] + ldr w,[base,#0x140]"
+auto = true
+
+[[sym]]
+name = "dl_max"
+addr = 0x801020D8
+hits = 1
+kind = "global"
+sig  = "pair: str w,[base,#0xd8] next to dl_base store"
+auto = true
+
+[[sym]]
+name = "bio_open_label"
+addr = 0x6A48C
+hits = 1
+kind = "func"
+sig  = "list-walk+strcmp+refcount[null-guarded key]"
+auto = true
+
+[[sym]]
+name = "bio_close"
+addr = 0x6A41C
+hits = 1
+kind = "func"
+sig  = "atomic dec-triad + ops[0x98] blr + no unlink"
+auto = true
+
+[[sym]]
+name = "bio_write"
+addr = 0x6A588
+hits = 1
+kind = "func"
+sig  = "ldr xR,[x0,#0x78]; br xR"
+auto = true
+
+[[sym]]
+name = "efuse_get"
+addr = 0x40500
+hits = 1
+kind = "func"
+sig  = "cmp wR,#0xdb + ldr wM,[xP,wR,uxtw#2]"
+auto = true
+
+[[sym]]
+name = "getter_thunk"
+addr = 0x2C8CC
+hits = 1
+kind = "func"
+sig  = "1-instr b -> f(mov 0x00103000 const; ldr w,[xR,#0x4c])"
+auto = true
+
+[[sym]]
+name = "cmd_flash"
+addr = 0x8338
+hits = 1
+kind = "func"
+sig  = "register-table arg pair: 'flash:' + NUL, handler fn"
+auto = true
+
+[[sym]]
+name = "cmd_erase"
+addr = 0x8A64
+hits = 1
+kind = "func"
+sig  = "register-table arg pair: 'erase:' + NUL, handler fn"
+auto = true
+
+[[sym]]
+name = "secure_str"
+addr = 0x8008F80B
+hits = 1
+kind = "global"
+sig  = "literal 'secure' + NUL"
+auto = true
+
+[[sym]]
+name = "pg_attr_nc"
+addr = 0x709
+kind = "imm"
+sig  = "manual: normal non-cacheable page attr"
+auto = false
+
+[[sym]]
+name = "pg_attr_ro_x"
+addr = 0x789
+kind = "imm"
+sig  = "manual: RO+X page attr"
+auto = false
+
+[[sym]]
+name = "wdt_base"
+kind = "imm"
+sig  = "manual"
+auto = false
+
+[cave]
+name          = "s6_free_0x1064"
+bin           = 0x1064
+end           = 0x1080
+status        = "FREE"
+src           = "lk_locator:S6"
+exec_verified = false
+provenance    = "static scan only"
+
+[arena]
+carrier = "lk_subimage:mods"
+ram_va  = 0xFFFF000080600000
+size    = 0x400000
+block   = 0x200000
+align   = 8
+
+[fastboot]
+register = 0x4C8C
+
+[module]
+magic = "STG1RUN"
+fixed = true
+
+# ---- B1..B5: fast fetch registration ----
+[[patch]]
+name         = "fetch_reg_name_adrp"
+container    = "lk"
+body_off     = 0x05AA4
+file         = 0x05CA4
+expect_bytes = "000400f0"
+write_bytes  = "c0fffff0"
+
+[[patch]]
+name         = "fetch_reg_handler_adrp"
+container    = "lk"
+body_off     = 0x05AA8
+file         = 0x05CA8
+expect_bytes = "010000d0"
+write_bytes  = "c1fffff0"
+
+[[patch]]
+name         = "fetch_reg_name_add"
+container    = "lk"
+body_off     = 0x05AAC
+file         = 0x05CAC
+expect_bytes = "00180f91"
+write_bytes  = "00001591"
+
+[[patch]]
+name         = "fetch_reg_handler_add"
+container    = "lk"
+body_off     = 0x05AB0
+file         = 0x05CB0
+expect_bytes = "21701b91"
+write_bytes  = "21e00c91"
+
+[[patch]]
+name         = "fetch_old_name_clear"
+container    = "lk"
+body_off     = 0x883C6
+file         = 0x885C6
+expect_bytes = "766569667900"
+write_bytes  = "000000000000"
+
+# ---- FIXA: halt watchdog dual-trampoline + stg1 rearm ----
+[[patch]]
+name         = "halt_tail_hook"
+container    = "lk"
+body_off     = 0x1F558
+file         = 0x1F758
+expect_bytes = "df4203d5"
+write_bytes  = "7c87ff97"
+
+[[patch]]
+name         = "rbbl_entry_hook"
+container    = "lk"
+body_off     = 0x06098
+file         = 0x06298
+expect_bytes = "20008052"
+write_bytes  = "b3ecff97"
+
+[[patch]]
+name         = "stg1_rearm_arg"
+container    = "lk"
+body_off     = 0x00C00
+file         = 0x00E00
+expect_bytes = "00008052"
+write_bytes  = "20008052"
+
+[[patch]]
+name         = "dog_tramp_T1T2_0x1348"
+container    = "lk"
+body_off     = 0x01348
+file         = 0x01548
+expect_bytes = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+write_bytes  = "a005805257f3009450f30094200080523cf30094df4203d57f780014a005805250f3009449f300942000805235f300942000805248130014"
+
+# ---- fetch named bad-args exit stub ----
+[[patch]]
+name         = "fetch_badexit_x9"
+container    = "lk"
+body_off     = 0x004B4
+file         = 0x006B4
+expect_bytes = "096e9ad26900b0f2e9fffff2"
+write_bytes  = "897384d20900b0f2e9fffff2"
+
+[[patch]]
+name         = "fetch_badexit_stub_0x239C"
+container    = "lk"
+body_off     = 0x0239C
+file         = 0x0259C
+expect_bytes = "000000000000000000000000000000000000000000000000000000000000"
+write_bytes  = "80000010180b0094f76343a93af8ff1766657463683a6261646172677300"
+
+# ---- v2.2: OS5 fetch block relocation (13 patches / 27 B, verified vs m3) ----
+[[patch]]
+name         = "fetch_bl_bio_open"
+container    = "lk"
+body_off     = 0x00398
+file         = 0x00598
+expect_bytes = "36a30194"
+write_bytes  = "3da80194"
+
+[[patch]]
+name         = "fetch_bl_memalign"
+container    = "lk"
+body_off     = 0x003D8
+file         = 0x005D8
+expect_bytes = "6ca70194"
+write_bytes  = "73ac0194"
+
+[[patch]]
+name         = "fetch_adrp_x22_page"
+container    = "lk"
+body_off     = 0x003E4
+file         = 0x005E4
+expect_bytes = "b6070090"
+write_bytes  = "160800d0"
+
+[[patch]]
+name         = "fetch_add_x0_hdrbuf_1"
+container    = "lk"
+body_off     = 0x003E8
+file         = 0x005E8
+expect_bytes = "c0023391"
+write_bytes  = "c0020791"
+
+[[patch]]
+name         = "fetch_bl_snprintf"
+container    = "lk"
+body_off     = 0x003F8
+file         = 0x005F8
+expect_bytes = "31a90194"
+write_bytes  = "38ae0194"
+
+[[patch]]
+name         = "fetch_add_x0_hdrbuf_2"
+container    = "lk"
+body_off     = 0x003FC
+file         = 0x005FC
+expect_bytes = "c0023391"
+write_bytes  = "c0020791"
+
+[[patch]]
+name         = "fetch_bl_bio_read"
+container    = "lk"
+body_off     = 0x00430
+file         = 0x00630
+expect_bytes = "33a30194"
+write_bytes  = "3aa80194"
+
+[[patch]]
+name         = "fetch_bl_free_ok"
+container    = "lk"
+body_off     = 0x00480
+file         = 0x00680
+expect_bytes = "6da70194"
+write_bytes  = "74ac0194"
+
+[[patch]]
+name         = "fetch_adrp_x9_fbstate"
+container    = "lk"
+body_off     = 0x00484
+file         = 0x00684
+expect_bytes = "890700d0"
+write_bytes  = "090800d0"
+
+[[patch]]
+name         = "fetch_bl_free_err"
+container    = "lk"
+body_off     = 0x004A4
+file         = 0x006A4
+expect_bytes = "64a70194"
+write_bytes  = "6bac0194"
+
+[[patch]]
+name         = "fetch_adrp_x8_fbctx"
+container    = "lk"
+body_off     = 0x004C8
+file         = 0x006C8
+expect_bytes = "880700d0"
+write_bytes  = "080800d0"
+
+[[patch]]
+name         = "fetch_tail_bne_okay"
+container    = "lk"
+body_off     = 0x00534
+file         = 0x00734
+expect_bytes = "21d00254"
+write_bytes  = "21580254"
+
+[[patch]]
+name         = "fetch_tail_b_okay"
+container    = "lk"
+body_off     = 0x0053C
+file         = 0x0073C
+expect_bytes = "7f160014"
+write_bytes  = "bf120014"

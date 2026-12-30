@@ -1,0 +1,49 @@
+# Safety policy for lk-forge workflows (auto-discovered by power-fastboot).
+#
+# When `fastboot` (power-fastboot, built with the default `guard` feature) is
+# invoked inside this repository or any subdirectory, it walks upward and loads
+# this file automatically without needing `--policy`.
+#
+# Rules below align with AGENTS.md §1-§3 (default fallback slot `lk_b`, never
+# touch `preloader`, never pass `--disable-verification`, keep bootloader-only
+# commands out of AEE/fastbootd, and clear `expdb` before RAM `fastboot boot`).
+# If a device profile swaps `work`/`fallback` slots under `[slot_policy]`, pass
+# an explicit `--policy <path>` override tailored to that device.
+
+name = "lk-forge-safe"
+version = 1
+
+# Partitions hard-blocked from `flash` and `erase` before any USB transfer:
+# default fallback slot (`lk_b`) and `preloader` family.
+protected_partitions = [
+    "lk_b",
+    "preloader",
+    "preloader_a",
+    "preloader_b",
+]
+
+# CLI flags hard-blocked before any USB transfer.
+forbid_flags = [
+    "disable_verification",
+]
+
+# Action when flashing a non-protected partition in userspace fastbootd:
+#   "allow" | "warn" | "deny"
+# Emit a warning without hard-blocking non-protected partitions.
+fastbootd_normal_flash = "warn"
+
+# Commands restricted to bootloader mode; blocked when the device is in
+# AEE Fastboot or userspace fastbootd.
+bootloader_only_commands = [
+    "boot",
+    "oem",
+]
+
+# Optional substrings matched against `version-bootloader` to classify
+# CustomBootloader mode (empty by default so no device strings are hardcoded).
+custom_bootloader_markers = []
+
+# Automatically erase `expdb` before `fastboot boot` so each RAM kernel boot
+# captures clean crash logs and avoids MediaTek PL_LOG_STORE 10-boot write-stop
+# (AGENTS.md §3).
+erase_expdb_before_boot = true

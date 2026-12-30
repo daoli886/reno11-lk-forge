@@ -1,0 +1,107 @@
+# profiles/soc/mt6896.toml -- MediaTek MT6896 (Dimensity 8200) SoC-level shared constants.
+#
+# Inherited by device profiles via `extends = "../../../soc/mt6896.toml"`.
+# Contains architecture, typical LK alias base, MMU page attributes, TOPRGU watchdog MMIO VA,
+# ATF SiP boot jump FID, and standard ARM64 kernel/DTB memory map constants.
+
+schema_version = 2
+
+[soc]
+name       = "MT6896"
+family     = "MediaTek Dimensity"
+arch       = "arm64"
+page_size  = 0x1000
+block_size = 0x200000
+
+[image]
+alias_base   = 0xFFFF000080000000
+append_limit = 0x600000
+
+[arena]
+carrier = "lk_subimage:mods"
+ram_va  = 0xFFFF000080600000
+size    = 0x400000
+block   = 0x200000
+align   = 8
+
+[module]
+magic = "STG1RUN"
+fixed = true
+
+# ---- SoC-level shared platform immediates (inherited by all MT6896 devices) ----
+[[sym]]
+name = "pg_attr_nc"
+addr = 0x709
+kind = "imm"
+sig  = "manual: normal non-cacheable page attr"
+auto = false
+
+[[sym]]
+name = "pg_attr_ro_x"
+addr = 0x789
+kind = "imm"
+sig  = "manual: RO+X page attr"
+auto = false
+
+[[sym]]
+name = "wdt_base"
+addr = 0xFFFF00001C007000
+kind = "imm"
+sig  = "manual: TOPRGU watchdog MMIO base VA"
+auto = false
+
+[[sym]]
+name = "efi_mailbox_va"
+addr = 0xFFFF00008F000000
+kind = "imm"
+sig  = "manual: 64-byte EFI handoff mailbox VA"
+auto = false
+
+[[sym]]
+name = "smc_boot_fid"
+addr = 0xC2000115
+kind = "imm"
+sig  = "manual: MTK ATF SiP boot jump FID"
+auto = false
+
+[[sym]]
+name = "uefi_kernel_pa"
+addr = 0x40000000
+kind = "imm"
+sig  = "manual: UEFI / ARM64 kernel load PA"
+auto = false
+
+[[sym]]
+name = "uefi_kernel_va"
+addr = 0xFFFF000040000000
+kind = "imm"
+sig  = "manual: UEFI / ARM64 kernel load VA"
+auto = false
+
+[[sym]]
+name = "uefi_dtb_pa"
+addr = 0x47C80000
+kind = "imm"
+sig  = "manual: UEFI DTB load PA"
+auto = false
+
+[[sym]]
+name = "uefi_dtb_va"
+addr = 0xFFFF000047C80000
+kind = "imm"
+sig  = "manual: UEFI DTB load VA"
+auto = false
+
+[[sym]]
+name = "fb_boot_stage_min"
+addr = 0x06000000
+kind = "imm"
+sig  = "manual: RAM fastboot-boot minimum staging window"
+auto = false
+
+[[sym]]
+name = "fb_boot_stage_max"
+addr = 0x08000000
+kind = "imm"
+sig  = "manual: RAM fastboot-boot maximum staging window"
+auto = false

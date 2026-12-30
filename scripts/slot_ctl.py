@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""scripts/slot_ctl.py -- Host-side M3 two-zone slot installer, POLICY controller & runner.
+
+Examples (zero mirror re-flash):
+  python scripts/slot_ctl.py --serial <SN> policy --enable --dbglog on
+  python scripts/slot_ctl.py --serial <SN> policy --enable --brand off
+  python scripts/slot_ctl.py --serial <SN> policy --enable --ticket 1
+  python scripts/slot_ctl.py --serial <SN> install-fbui --style pro --wait-ms 15000
+  python scripts/slot_ctl.py --serial <SN> run
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.fbui_ambient import (
+    AMBIENT_ASSET_OFF,
+    DEFAULT_DEVICE_MODEL,
+    DEFAULT_DEVICE_SOC,
+    build_ambient_asset_blob,
+    build_fbui_ambient_module,
+    load_device_info_from_profile,
+    validate_ambient_asset_off,
+)
+from core.fbui_pro import build_fbui_pro_module
+from core.m3_payloads import (
+    build_fbui_abl_module,
+    build_fbui_min_module,
+    build_info_module,
+    build_slotrun_payload,
+    build_slotwrite_payload,
+    load_syms_from_profile,
+)
+from core.paths import (
+    default_fastboot as _default_fastboot,
+    env_with_fastboot,
+    resolve_fastboot,
+    resolve_path,
+    work_root,
+)
+from core.policy import (
+    DEFAULT_POLICY_FLAGS,
+    FLAG_AUTO_BOOT,
+    FLAG_BOOT_BANNER,
+    FLAG_BRAND_LOCKUP,
+    FLAG_DEBUG_LOG,
+    FLAG_FALLBACK_RO,
+    FLAG_FBUI_FOOTER,
+    FLAG_LOCK_BADGE,
+    FLAG_MODE_BANNER,
+    FLAG_OVERLAY_VISUAL,
+    FLAG_PRELOADER_RO,
+    FLAG_SLOT_EXEC,
+    FLAG_UI_CLASSIC,
+    POLICY_DEFAULT_OFF,
+    POLICY_SIZE,
+    decode_policy,
+    decode_policy_flags,
+    encode_policy,
+    expand_legacy_overlay,
+    sync_legacy_banner_bit,
+)
+from core.slot_policy import (
+    load_merged_profile,
+    load_slot_policy,
+    refuse_fallback_write,
+    resolve_work_slot,
+)
+from core.slotfmt import SLTX_DEFAULT_OFF, pack_slot_module
+
+SN_WANT_RE = re.compile(r'^SN_WANT\s*=\s*"([^"]+)"', re.M)
+
+
+def default_fastboot() -> Path:
+    return _default_fastboot()
+
+
+def _resolve_profile_arg(raw: str) -> Path:
+    p = resolve_path(raw)
+    if p.is_file():
+        return p
+    cand = ROOT / raw
+    return cand if cand.is_file() else p
+
+
+def _load_merged_device_info(profile: Path, overlay: Path | None = None) -> dict[str, object]:
+    if overlay is None:
+        return load_device_info_from_profile(profile)
+    prof = load_merged_profile(profile, overlay)
+    model = DEFAULT_DEVICE_MODEL
+    soc = DEFAULT_DEVICE_SOC
+    asset_off = AMBIENT_ASSET_OFF
+    dev = prof.get("device") or {}
+    if isinstance(dev, dict):
+        if dev.get("model"):
+            model = str(dev["model"]).strip()
+        if dev.get("soc"):
+            soc = str(dev["soc"]).strip()
+        if "ambient_asset_off" in dev and dev["ambient_asset_off"] is not None:
+            asset_off = validate_ambient_asset_off(int(dev["ambient_asset_off"]))
+    return {"model": model, "soc": soc, "ambient_asset_off": asset_off}
+
+
+def default_fetch_tool() -> Path:
+    return work_root() / "iqooz8-uefi-2026-11-02" / "tools" / "fetchfast_pull_private.py"
+
+
+def fetch_bound_serial(fetch_tool: Path) -> str | None:
+    pull = fetch_tool.parent / "fetch_pull.py"
+    if not pull.is_file():
+        return None
+    match = SN_WANT_RE.search(pull.read_text(encoding="utf-8", errors="replace"))
+    return match.group(1) if match else None
+
+
+def run_stg1(fb: Path, serial: str, payload: bytes, timeout: int = 60) -> tuple[int, str]:
+    with tempfile.NamedTemporaryFile(prefix="m3stg1_", suffix=".bin", delete=False) as tf:
+        tf.write(payload)
+        tmp_path = Path(tf.name)
+    try:
+        p1 = subprocess.run(
+            [str(fb), "-s", serial, "stage", str(tmp_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        out1 = (p1.stdout or "") + (p1.stderr or "")
+        if p1.returncode != 0:
+            return p1.returncode, "[stage failed]\n" + out1
+        p2 = subprocess.run(
+            [str(fb), "-s", serial, "oem", "stg1", "r"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        out2 = (p2.stdout or "") + (p2.stderr or "")
+        return p2.returncode, out1.strip() + "\n" + out2.strip()
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _apply_bit(flags: int, bit: int, choice: str | None) -> int:
+    if choice is None:
+        return flags
+    if choice == "on":
+        return flags | bit
+    return flags & ~bit
+
+
+def read_current_policy(
+    serial: str,
+    fetch_tool: Path,
+    work_slot: str,
+    *,
+    fastboot: Path | None = None,
+) -> tuple[dict | None, str]:
+    """Read the live 32 B POLICY page. Returns (decoded_or_none, error)."""
+    if not fetch_tool.is_file():
+        return None, f"fetch tool not found: {fetch_tool}"
+    bound = fetch_bound_serial(fetch_tool)
+    if not bound:
+        return None, f"could not read fetch-tool serial binding from {fetch_tool.parent / 'fetch_pull.py'}"
+    if serial != bound:
+        return None, (
+            f"--serial {serial} does not match fetch tool binding {bound}; "
+            "fetchfast_pull_private.py has no --serial and would read a different device"
+        )
+    with tempfile.TemporaryDirectory(prefix="m3pol_") as td:
+        out_path = Path(td) / "policy.bin"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(fetch_tool),
+                work_slot,
+                str(out_path),
+                "--offset",
+                hex(POLICY_DEFAULT_OFF),
+                "--len",
+                hex(POLICY_SIZE),
+                "--quiet",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env_with_fastboot(fastboot),
+            timeout=30,
+        )
+        if proc.returncode != 0 or not out_path.is_file():
+            detail = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            return None, "POLICY fetch failed" + (f": {detail}" if detail else "")
+        raw = out_path.read_bytes()
+    decoded = decode_policy(raw)
+    if not decoded["valid"]:
+        return decoded, ""
+    return decoded, ""
+
+
+def build_policy_bytes(args: argparse.Namespace, current: dict | None) -> bytes:
+    if args.disable:
+        return encode_policy(flags=0, active_slot=0, boot_ticket=0)
+    if args.corrupt_crc:
+        raw = bytearray(encode_policy(flags=FLAG_SLOT_EXEC, active_slot=0, boot_ticket=0))
+        raw[8] ^= 0x02
+        return bytes(raw)
+
+    if current and current.get("valid"):
+        flags = expand_legacy_overlay(int(current["flags"]))
+        ticket = int(current["boot_ticket"])
+        active_slot = int(current["active_slot"])
+    else:
+        # Fresh page: overlays on, write guards (bit8/bit9) on, Ambient UI (bit10=0), ticket 0.
+        flags = DEFAULT_POLICY_FLAGS
+        ticket = 0
+        active_slot = 0
+
+    flags |= FLAG_SLOT_EXEC
+    flags = _apply_bit(flags, FLAG_AUTO_BOOT, args.autoboot)
+    flags = _apply_bit(flags, FLAG_DEBUG_LOG, args.dbglog)
+    if args.banner == "on":
+        flags |= FLAG_BOOT_BANNER | FLAG_OVERLAY_VISUAL
+    elif args.banner == "off":
+        flags &= ~(FLAG_BOOT_BANNER | FLAG_OVERLAY_VISUAL)
+    flags = _apply_bit(flags, FLAG_LOCK_BADGE, args.lock)
+    flags = _apply_bit(flags, FLAG_BRAND_LOCKUP, args.brand)
+    flags = _apply_bit(flags, FLAG_MODE_BANNER, args.mode_banner)
+    flags = _apply_bit(flags, FLAG_FBUI_FOOTER, args.footer)
+    flags = _apply_bit(flags, FLAG_FALLBACK_RO, getattr(args, "fallback_ro", None))
+    flags = _apply_bit(flags, FLAG_PRELOADER_RO, getattr(args, "preloader_ro", None))
+    ui_choice = getattr(args, "ui", None)
+    if ui_choice == "classic":
+        flags |= FLAG_UI_CLASSIC
+    elif ui_choice == "ambient":
+        flags &= ~FLAG_UI_CLASSIC
+    flags = sync_legacy_banner_bit(flags)
+    if args.ticket is not None:
+        ticket = max(0, args.ticket)
+    return encode_policy(flags=flags, active_slot=active_slot, boot_ticket=ticket)
+
+
+SLOTWRITE_CHUNK_MAX = 0x10000
+
+
+def build_ambient_install_plan(
+    syms: dict[str, int],
+    *,
+    work_slot: str,
+    wait_ms: int = 15000,
+    device_model: str = DEFAULT_DEVICE_MODEL,
+    device_soc: str = DEFAULT_DEVICE_SOC,
+    asset_off: int = AMBIENT_ASSET_OFF,
+) -> list[tuple[str, int, bytes]]:
+    """Build ordered (label, offset, stg1_payload) writes for Ambient v9.2 (AMBA@asset_off + SLTX@0x700000).
+
+    AMBA v2 is written in <=64 KiB readback-verified chunks BEFORE SLTX so an interrupted transfer
+    never leaves an active SLTX pointing at an unpopulated asset pack.
+    """
+    asset_off = validate_ambient_asset_off(asset_off)
+    amba = build_ambient_asset_blob()
+    plan: list[tuple[str, int, bytes]] = []
+    total_chunks = (len(amba) + SLOTWRITE_CHUNK_MAX - 1) // SLOTWRITE_CHUNK_MAX
+    for idx in range(total_chunks):
+        start = idx * SLOTWRITE_CHUNK_MAX
+        chunk = amba[start : start + SLOTWRITE_CHUNK_MAX]
+        off = asset_off + start
+        pl = build_slotwrite_payload(syms, off, chunk, part=work_slot)
+        plan.append((f"AMBA chunk {idx + 1}/{total_chunks} ({len(chunk)} B)", off, pl))
+    body = build_fbui_ambient_module(
+        interactive_ms=max(0, wait_ms),
+        work_slot=work_slot,
+        symbols=syms,
+        device_model=device_model,
+        device_soc=device_soc,
+        asset_off=asset_off,
+    )
+    pkg = pack_slot_module(body)
+    plan.append((f"SLTX module ({len(pkg)} B)", SLTX_DEFAULT_OFF, build_slotwrite_payload(syms, SLTX_DEFAULT_OFF, pkg, part=work_slot)))
+    return plan
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="lk-forge M3 slot installer & POLICY controller")
+    ap.add_argument("--serial", required=True, help="Target fastboot device serial (-s)")
+    ap.add_argument("--profile", default="profiles/z8-v24-public.toml")
+    ap.add_argument("--overlay", default=None, help="Optional local TOML overlay (merged like orchestrate.py)")
+    ap.add_argument("--work-slot", default=None, help="Override profile work slot: lk_a or lk_b")
+    ap.add_argument(
+        "--fastboot",
+        default=None,
+        help="Path to fastboot binary (default: LK_FORGE_FASTBOOT -> vendored -> PATH)",
+    )
+    ap.add_argument("--fetch-tool", default=str(default_fetch_tool()), help="Read-only POLICY fetch tool")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_pol = sub.add_parser("policy", help="Read-modify-write POLICY switch page on the work slot")
+    g = p_pol.add_mutually_exclusive_group(required=True)
+    g.add_argument("--enable", action="store_true", help="Enable slot execution (FLAG_SLOT_EXEC)")
+    g.add_argument("--disable", action="store_true", help="Disable all switches (flags=0)")
+    g.add_argument("--corrupt-crc", action="store_true", help="Write bad-CRC POLICY (negative test)")
+    p_pol.add_argument("--autoboot", choices=("on", "off"), default=None, help="Toggle FLAG_AUTO_BOOT (bit1)")
+    p_pol.add_argument("--dbglog", choices=("on", "off"), default=None, help="Toggle FLAG_DEBUG_LOG (bit2)")
+    p_pol.add_argument("--banner", choices=("on", "off"), default=None,
+                       help="Legacy master for lock + LK-Forge + mode banner (bit3)")
+    p_pol.add_argument("--lock", choices=("on", "off"), default=None, help="Toggle FLAG_LOCK_BADGE (bit4)")
+    p_pol.add_argument("--brand", choices=("on", "off"), default=None, help="Toggle FLAG_BRAND_LOCKUP (bit5)")
+    p_pol.add_argument("--mode-banner", choices=("on", "off"), default=None, help="Toggle FLAG_MODE_BANNER (bit6)")
+    p_pol.add_argument("--footer", choices=("on", "off"), default=None,
+                       help="Toggle FLAG_FBUI_FOOTER (bit7; CLI/compile only, hidden from UI)")
+    p_pol.add_argument("--fallback-ro", choices=("on", "off"), default=None,
+                       help="Toggle FLAG_FALLBACK_RO (bit8; fallback slot read-only guard, default on)")
+    p_pol.add_argument("--preloader-ro", choices=("on", "off"), default=None,
+                       help="Toggle FLAG_PRELOADER_RO (bit9; preloader write guard, default on)")
+    p_pol.add_argument("--ui", choices=("ambient", "classic"), default=None,
+                       help="Select UI theme via FLAG_UI_CLASSIC (bit10: ambient=0, classic=1)")
+    p_pol.add_argument("--ticket", type=int, default=None, help="One-shot normal boot_ticket count")
+    p_pol.add_argument("--fresh", action="store_true",
+                       help="Skip reading the current POLICY page and start from defaults")
+
+    p_inf = sub.add_parser("install-info", help="Pack & install a zero-hardcoded-addr INFO demo module")
+    p_inf.add_argument("message", help="Short ASCII message to print from slot module")
+
+    p_fb = sub.add_parser("install-fbui", help="Pack & install PIC fbui status screen module to slot")
+    p_fb.add_argument("--style", choices=("ambient", "pro", "abl", "min"), default="pro",
+                      help="ambient=Deep Space Aurora v9.2 + Classic fallback; pro=8x16 Classic ABL (default)")
+    p_fb.add_argument("--wait-ms", type=int, default=15000,
+                      help="Interactive key-polling idle timeout in ms for style=pro (0=draw once & return)")
+
+    p_run = sub.add_parser("run", help="Run slot module via POLICY + SLTX loader")
+    p_run.add_argument("--timeout", type=int, default=60, help="Host fastboot wait timeout in seconds")
+
+    a = ap.parse_args(argv)
+    profile = _resolve_profile_arg(a.profile)
+    overlay = _resolve_profile_arg(a.overlay) if a.overlay else None
+    try:
+        policy = load_slot_policy(profile, overlay_path=overlay)
+        work_slot = resolve_work_slot(profile, a.work_slot, overlay_path=overlay)
+        refuse_fallback_write(work_slot, policy["fallback"])
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"ERROR: {exc}")
+        return 2
+    ov_tag = f" overlay={overlay.name}" if overlay else ""
+    print(
+        f"[slot_ctl] work={work_slot} fallback={policy['fallback']} "
+        f"profile={profile.name}{ov_tag}"
+    )
+    try:
+        syms = load_syms_from_profile(profile, overlay_path=overlay)
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"ERROR: {exc}")
+        return 2
+    fb, fb_err = resolve_fastboot(a.fastboot)
+    if fb is None:
+        print(f"ERROR: {fb_err}")
+        return 2
+
+    timeout = 60
+    if a.cmd == "policy":
+        current = None
+        if a.enable and not a.fresh:
+            current, err = read_current_policy(a.serial, Path(a.fetch_tool), work_slot, fastboot=fb)
+            if err:
+                print(f"ERROR: {err}")
+                print("Refuse to rewrite POLICY without a current-page read. Re-run with --fresh to start from defaults.")
+                return 2
+        raw = build_policy_bytes(a, current)
+        decoded = decode_policy(raw)
+        fview = decode_policy_flags(decoded["flags"])
+        print(
+            f"[slot_ctl] policy flags=0x{decoded['flags']:X} ticket={decoded['boot_ticket']} "
+            f"slot={decoded['active_slot']} ro_fb={int(fview['fallback_ro'])} "
+            f"ro_pl={int(fview['preloader_ro'])} ui={fview['ui_theme']}"
+        )
+        pl = build_slotwrite_payload(syms, POLICY_DEFAULT_OFF, raw, part=work_slot)
+    elif a.cmd == "install-info":
+        pkg = pack_slot_module(build_info_module(a.message))
+        pl = build_slotwrite_payload(syms, SLTX_DEFAULT_OFF, pkg, part=work_slot)
+    elif a.cmd == "install-fbui":
+        if a.style == "ambient":
+            dev_info = _load_merged_device_info(profile, overlay)
+            plan = build_ambient_install_plan(
+                syms,
+                work_slot=work_slot,
+                wait_ms=a.wait_ms,
+                device_model=str(dev_info["model"]),
+                device_soc=str(dev_info["soc"]),
+                asset_off=int(dev_info["ambient_asset_off"]),
+            )
+            for label, off, step_pl in plan:
+                print(f"[slot_ctl] install-fbui(ambient) {label} -> {work_slot}@0x{off:X} ({len(step_pl)} B)")
+                rc, out = run_stg1(fb, a.serial, step_pl, timeout=timeout)
+                print(out)
+                if rc != 0:
+                    return rc
+            return 0
+        if a.style == "pro":
+            body = build_fbui_pro_module(interactive_ms=max(0, a.wait_ms), work_slot=work_slot, symbols=syms)
+        elif a.style == "abl":
+            body = build_fbui_abl_module()
+        else:
+            body = build_fbui_min_module()
+        pkg = pack_slot_module(body)
+        pl = build_slotwrite_payload(syms, SLTX_DEFAULT_OFF, pkg, part=work_slot)
+    elif a.cmd == "run":
+        pl = build_slotrun_payload(syms, part=work_slot)
+        timeout = a.timeout
+    else:
+        return 2
+
+    print(f"[slot_ctl] cmd={a.cmd} payload={len(pl)} B -> device {a.serial}")
+    rc, out = run_stg1(fb, a.serial, pl, timeout=timeout)
+    print(out)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
