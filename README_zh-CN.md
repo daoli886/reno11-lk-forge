@@ -67,7 +67,6 @@ python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno1
 3. [**上手与新机型移植手册**](./docs/PORTING_zh-CN.md) — 环境体检、安全红线、4 步新机适配、真机冷启动验货与常见排障。
 4. [**RAM `fastboot boot` 与 UEFI 交棒**](./docs/FASTBOOT-BOOT_zh-CN.md) — 免刷机内存启动内核镜像与 `.efi` 载荷的原理与验证方式。
 5. [**跨架构 C 槽区开发指南**](./docs/SLOT-C-GUIDE_zh-CN.md) — 26 项冻结 ABI、8 事件分发模型，以及用纯 C11 编写 ARM64/ARMv7 自定义模块。
-6. [**构想与历程**](./docs/JOURNEY_zh-CN.md) — LK-Forge 从几个小补丁长成模块化平台的故事，以及来自 [Kaeru](https://github.com/R0rt1z2/kaeru) 的启发。
 
 想先在电脑上快速试试离线环境？装好 `requirements.txt` 后跑一行体检和离线测试即可（不会触碰任何设备）：
 

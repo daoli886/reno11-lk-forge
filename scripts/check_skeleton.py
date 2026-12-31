@@ -38,8 +38,6 @@ REQUIRED_FILES = [
     "docs/FASTBOOT-BOOT_zh-CN.md",
     "docs/SLOT-C-GUIDE.md",
     "docs/SLOT-C-GUIDE_zh-CN.md",
-    "docs/JOURNEY.md",
-    "docs/JOURNEY_zh-CN.md",
     "core/slot_policy.py",
     "LICENSE",
 ]
