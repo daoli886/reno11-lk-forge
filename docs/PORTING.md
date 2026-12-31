@@ -209,7 +209,15 @@ Ported devices can also use a dedicated one-shot build script (writes the full p
 python scripts/build_reno11.py \
   --stock /path/to/stock-lk.img \
   --out-dir out/reno11
+
+# Optional: UEFI-specific RAWBOOT handler (off by default; this integration is hardware-verified)
+python scripts/build_reno11.py \
+  --stock /path/to/stock-lk.img \
+  --out-dir out/reno11-rawboot-uefi \
+  --rawboot-uefi
 ```
+
+`--rawboot-uefi` takes over only the stock fastboot `boot` command in the work-slot LK and recognizes `RAWBOOT-UEFI`; the default build stays byte-identical. Offline checks live in `verify/emu_reno11_rawboot_uefi.py`, and `scripts/build_reno11_rawboot.py` rebuilds and verifies the payload.
 
 Optional: generate a reproducible SHA-256 release manifest, or build cross-arch freestanding C slot modules:
 

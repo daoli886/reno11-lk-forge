@@ -209,7 +209,15 @@ python scripts/port_wizard.py build-verify \
 python scripts/build_reno11.py \
   --stock /path/to/stock-lk.img \
   --out-dir out/reno11
+
+# 可选：接入 UEFI 专用 RAWBOOT 载荷（默认关闭；本仓库集成已真机验证）
+python scripts/build_reno11.py \
+  --stock /path/to/stock-lk.img \
+  --out-dir out/reno11-rawboot-uefi \
+  --rawboot-uefi
 ```
+
+`--rawboot-uefi` 只接管 work 槽中原厂的 fastboot `boot` 命令并识别 `RAWBOOT-UEFI`；默认构建字节不变。配套离线门禁是 `verify/emu_reno11_rawboot_uefi.py`，源码载荷由 `scripts/build_reno11_rawboot.py` 重编核对。
 
 可选步骤：生成可复现的发布校验清单，或编译跨架构裸机 C 槽区：
 

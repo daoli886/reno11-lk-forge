@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """verify/run_all.py -- lk-forge one-command offline integrity gate (UTF-8 output).
 
-Runs 19 mandatory self-contained offline checks (zero external disk dependency, zero device)
+Runs all mandatory self-contained offline checks (zero external disk dependency, zero device)
 plus 1 optional end-to-end pure-stock build + Unicorn lifecycle check (EMU_V24) when a local
 stock base image is configured via .env.local or LK_FORGE_STOCK_IMG.
 
@@ -39,6 +39,7 @@ CHECKS = [
     ("RENO11_FBGATE_EMU", [sys.executable, str(ROOT / "verify" / "emu_reno11_fbgate.py")]),
     ("RENO11_FBUI_EMU", [sys.executable, str(ROOT / "verify" / "emu_reno11_fbui.py")]),
     ("RENO11_USBWAIT_EMU", [sys.executable, str(ROOT / "verify" / "emu_reno11_usbwait.py")]),
+    ("RENO11_RAWBOOT_UEFI_EMU", [sys.executable, str(ROOT / "verify" / "emu_reno11_rawboot_uefi.py")]),
 ]
 
 

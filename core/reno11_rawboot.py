@@ -1,74 +1,65 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""core/reno11_rawboot.py -- LK-side ``fastboot boot`` (RAWBOOT) payload for Reno11.
+"""Reno11 的 fastboot boot（RAWBOOT-UEFI）静态补丁生成器。
 
-Ported from the hardware-verified UniXNU-PJH110 ``lk-fastboot-boot`` work
-(``lk-v2-o87.img``): the stock fastboot handler becomes our RAWBOOT handler,
-which boots a downloaded RAWBOOT- image through the stock
-``load_bootinfo -> mt_boot -> handoff`` chain while normal ANDROID! images keep
-the original path.
+机制取自已真机验证的 UniXNU-PJH110 lk-fastboot-boot o87，并做了两项安全收敛：
+  * DSI/DISP 上电写只在完整 RAWBOOT 状态命中时执行，普通启动不写这些寄存器；
+  * 普通 ANDROID! 路径不置 GATE，boot_linux_from_storage 内的钩子全部原样透传。
 
-Only the fastboot-boot logic is kept: the o86/o87 DSI/DISP register experiments
-and probe prints were removed because they ran on every normal boot and broke it.
+可执行载荷由 core/reno11_rawboot.S 用 LLVM 重编，默认落点是 bin 0x1C40。
+原厂在该区间为零；它位于已声明可执行的 loader cave 内，结束地址必须早于
+video_printf stub 的 bin 0x1F80。
 
-The payload is position-independent inside the LK image: all absolute targets
-are bin offsets resolved as ``ALIAS + offset`` at run time, so the same source
-(``core/reno11_rawboot.S``) re-links cleanly at another code cave.  Here it
-lives at bin 0x1C40 (753 B inside the free zero run
-0xEC280..0xED002, unreferenced by stock).
-
-Regenerate (needs aarch64-linux-gnu-as/ld/objcopy on the host):
-
-    aarch64-linux-gnu-as -o p.o core/reno11_rawboot.S
-    printf 'ENTRY(boot_handler)\nSECTIONS { . = 0x1C40; .text { *(.text) *(.rodata*) } }\n' > p.ld
-    aarch64-linux-gnu-ld -T p.ld --defsym=G_BOOTINFO=0x115000 --defsym=G_HDR=0x114000 -o p.elf p.o
-    aarch64-linux-gnu-objcopy -O binary -j .text p.elf p.bin
-
-The committed blob below is exactly that output.
+重编并核对本文件的常量：
+    python scripts/build_reno11_rawboot.py --verify
 """
 from __future__ import annotations
 
 import struct
 
-RAWBOOT_BASE = 0x1c40
-RAWBOOT_SIZE = 753
-RAWBOOT_SYMS = {'boot_handler': 0, 'p_ho': 480, 'load_wrapper': 528, 'h1': 540, 'h2': 580, 'h3': 592, 'h4': 632}
+RAWBOOT_BASE = 0x1C40
+RAWBOOT_LIMIT = 0x1F80
+RAWBOOT_SIZE = 713
+RAWBOOT_SHA256 = "90d3876f8145fda45cb090cd90e33bdbaa3ea84ad17535baa8e184585d8b62e1"
+RAWBOOT_SYMS = {'boot_handler': 0, 'p_ho': 0x174, 'load_wrapper': 0x1D4, 'h1': 0x1D8,
+                 'h2': 0x230, 'h3': 0x234, 'h4': 0x268}
 
 RAWBOOT_BLOB_HEX = (
-    "fd7bbaa9fd030091f35301a9f55b02a9f30301aaf40302aab30b00b4680240f929c889d28948aaf2e929c9f28928e4f2"
-    "1f0109ebc10a0054681a40f9492a88d2e94aa8f2e9e9c9f289aae5f21f0109eb41060054780a40b9750e40b9772240b9"
-    "e00313aa0100009021103b91690000b029510c9120013fd660090035690000d02901099120013fd6a808009008010091"
-    "0961663949090034e00313aae10313aae20313aa690000d02971069120013fd6880800f008010091494a88d2092aa6f2"
-    "092101f9152501f9152901f9172d01f9183101f9133501f92900805209d501b90000009000003c914900009029e12391"
-    "20013fd6890000b029011b9120013fd60000009000503c91490000902961269120013fd62f000014880800f008010091"
-    "1fd501b91f2101f9e00313aa0100009021103b91690000b029510c9120013fd620030035880800f00801009129008052"
-    "09d501b90000009000243b914900009029e1239120013fd6890000b029011b9120013fd60000009000dc3b9149000090"
-    "2961269120013fd61200001400000090007c3b91490000902961269120013fd60c00001400000090009c3b9149000090"
-    "2961269120013fd6060000140000009000bc3b91490000902961269120013fd6f35341a9f55b42a9fd7bc6a8c0035fd6"
-    "880800f00801009109d541b93f050071a1000054093541f9690000b429012091e00309aa0901009029613f9120011fd6"
-    "090300d029111a9120011fd6880800f00801009108d541b91f0500716100005400008052c0035fd6c90000d029e11791"
-    "20011fd6490300b029e1269120011fd6880800f00801009108d541b91f0500716100005400008052c0035fd6690000d0"
-    "29313d9120011fd6490300b029e1269120011fd6626f6f74004255494c44204f38342064756d702d61742d70686f006f"
-    "38305f696d67006f38305f686472006f38305f766c64006f38305f6261636b00524220726177626f6f74206465746563"
-    "74656400444e206f38302072657475726e65642066726f6d206d745f626f6f7400"
+    "fd7bb9a9fd030091f35301a9f55b02a9f76303a9f30301aaf40302aa880800f0080100911fd501b91f2101f91f3501f93308"
+    "00b4680240f929c889d28948aaf2e929c9f28928e4f21f0109eb41070054681a40f9492a88d2e94aa8f2e9e9c9f289aae5f2"
+    "1f0109ebc1040054780a40b9750e40b9772240b9e00313aa0100009021b03a9194310094e00500355d350094a80800900801"
+    "009109616639c9050034e00313aae10313aae20313aa2c350094880800f008010091494a8852092aa672094102b9152501f9"
+    "152901f9172d01f9183101f9133501f92900805209d501b90000009000a83b91f41e0094654200940000009000d43b91181f"
+    "009419000014e00313aa0100009021b03a9172310094a00100350000009000c43a91e71e00945842009400000090006c3b91"
+    "0b1f00940c0000140000009000e43a91071f0094080000140000009000103b91031f00940400001400000090003c3b91ff1e"
+    "0094f76343a9f55b42a9f35341a9fd7bc7a8c0035fd6880800f00801009109d541b93f05007161020054094142b94a4a8852"
+    "0a2aa6723f010a6bc1010054093541f9890100b40a80a2d2eafffff22b0080524ba501b90b028ed22b80a2f2ebfffff24c00"
+    "80526c0100b929012091e00309aa728000141c860114880800f00801009109d541b93f05007121020054094142b94a4a8852"
+    "0a2aa6723f010a6b810100540a80a2d2eafffff22b0080524ba501b90b028ed22b80a2f2ebfffff24c0080526c0100b90000"
+    "8052c0035fd6e3650014d2a20114880800f00801009109d541b93f05007101010054094142b94a4a88520a2aa6723f010a6b"
+    "6100005400008052c0035fd62a380014c4a20114626f6f7400524220706173730052422062616420696d6700524220626164"
+    "206864720052422062616420696e666f005242206d742072657475726e656400524220726177626f6f740052422072617762"
+    "6f6f742072657475726e656400"
 )
 RAWBOOT_BLOB = bytes.fromhex(RAWBOOT_BLOB_HEX)
+assert len(RAWBOOT_BLOB) == RAWBOOT_SIZE
+assert RAWBOOT_BASE + RAWBOOT_SIZE <= RAWBOOT_LIMIT
 
-# Stock sites redirected into the payload.
-RAWB_NAME_OFF = 0xC06DB          # "oem ultraflash_en" -> "boot" (registers the handler)
+# 接管 fastboot 命令表的两个原厂补丁点。
+RAWB_NAME_OFF = 0xC06DB          # "oem ultraflash_en" -> "boot"（注册 handler）
 RAWB_NAME_OLD = b"oem ultraflash_en"
 RAWB_NAME_NEW = b"boot" + b"\x00" * (len(RAWB_NAME_OLD) - 4)
-RAWB_ADR_OFF = 0xC280            # adr x1, 0xC75C (cmd table entry) -> boot_handler
+RAWB_ADR_OFF = 0xC280            # adr x1, 原 handler -> boot_handler
 RAWB_ADR_OLD = bytes.fromhex("e1260010")
 RAWBOOT_BL_SITES = (
-    # body_off, stock word (hex le), payload symbol
-    (0x11DCC, "0b260094", "h1"),            # mblock_sanity_check -> gate skip
-    (0x11E74, "d1620194", "h2"),            # fdt_setprop (linux,initrd-start) #1
-    (0x11E84, "32f8ff97", "h3"),            # bootconfig builder (0xFF4C)
-    (0x11EB0, "c2620194", "h4"),            # fdt_setprop (linux,initrd-start) #2
-    (0x11FF0, "fa3f0094", "p_ho"),          # handoff call -> RAWBOOT trampoline
-    (0x12708, "df430194", "load_wrapper"),  # storage_image_loader call #1
-    (0x12720, "d9430194", "load_wrapper"),  # storage_image_loader call #2
+    # (原厂 BL 所在 bin 偏移, 原指令小端字节, 载荷符号)
+    (0x11DCC, "0b260094", "h1"),            # mblock_sanity_check
+    (0x11E74, "d1620194", "h2"),            # fdt_setprop，linux,initrd-start #1
+    (0x11E84, "32f8ff97", "h3"),            # bootconfig builder
+    (0x11EB0, "c2620194", "h4"),            # fdt_setprop，linux,initrd-start #2
+    (0x11FF0, "fa3f0094", "p_ho"),          # handoff 调用点
+    (0x12708, "df430194", "load_wrapper"),  # storage_image_loader #1
+    (0x12720, "d9430194", "load_wrapper"),  # storage_image_loader #2
 )
 
 
@@ -86,9 +77,8 @@ def _enc_adr(rd: int, at: int, tgt: int) -> int:
 
 
 def emit_rawboot_patches() -> dict[str, dict]:
-    """Return ``{name: patch_spec}`` applying the RAWBOOT fastboot-boot handler."""
+    """返回 RAWBOOT-UEFI 的 10 条镜像补丁：1 个 cave、2 个注册点、7 个钩子。"""
     out: dict[str, dict] = {}
-
     out["rawboot_payload_0x1C40"] = {
         "body_off": RAWBOOT_BASE,
         "file": RAWBOOT_BASE + 0x200,

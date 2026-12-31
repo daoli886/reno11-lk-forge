@@ -10,8 +10,9 @@ fallback = "lk_b"
 
 [features]
 write_guard = true
-# Boot UEFI / RAM fastboot boot branches stay compiled out (fail-closed stub):
-# the 8 platform symbols they need are not ported for Reno11 yet.
+# 槽区菜单内的 UEFI / RAM fastboot boot 分支保持编译关闭（fail-closed 桩），
+# 仍缺 8 个平台符号。UEFI 专用 RAWBOOT 由 build_reno11.py --rawboot-uefi
+# 作为独立 opt-in 路径接入，不受此开关控制。
 advanced_boot = false
 # MTK cert2 wrap mode (2247 B) used by build/orchestrate.py --cert-mode wrap
 cert_mode = "wrap"
