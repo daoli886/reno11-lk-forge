@@ -1223,6 +1223,8 @@ def main(argv=None) -> int:
                     help="承认该落点未验证可执行（只许做流水线冒烟，镜像不得刷机）")
     ap.add_argument("--cert-mode", choices=("hash_override", "inplace", "wrap"), default=None,
                     help="hash_override=插/改 0xA0 覆盖块（默认，无需私钥）；inplace=改签名内摘要（旧法，会红）")
+    ap.add_argument("--reno11-rawboot-uefi", action="store_true",
+                    help="额外启用 Reno11 RAWBOOT-UEFI 的 fastboot boot 补丁（仅限 PJH110 16.0.3.500）")
     ap.add_argument("--skip-patch", action="store_true", help="只校验 [[patch]] 的 expect，不写入")
     ap.add_argument("--expect-sha", default=None,
                     help="严格断言产物 sha256（不给则 expected_sha 仅作参考）")
@@ -1268,6 +1270,17 @@ def main(argv=None) -> int:
                 overlay_patch_names.add(str(p_item["name"]))
         prof = merge_profile(prof, ov_data)
         print("OVERLAY  applied %s" % ov_path)
+    if a.reno11_rawboot_uefi:
+        from core.reno11_rawboot import emit_rawboot_patches
+
+        rawboot_patches = [dict(spec, name=name) for name, spec in emit_rawboot_patches().items()]
+        have = {str(x.get("name", "")) for x in (prof.get("patch") or []) if isinstance(x, dict)}
+        dup = [x["name"] for x in rawboot_patches if x["name"] in have]
+        if dup:
+            return refuse("RAWBOOT-UEFI 补丁与 profile 重名：%s" % ", ".join(dup))
+        prof = dict(prof)
+        prof["patch"] = list(prof.get("patch") or []) + rawboot_patches
+        print("RAWBOOT-UEFI  enabled: +%d 条补丁（默认不启用，普通构建字节不变）" % len(rawboot_patches))
     try:
         work_slot, fallback_slot, write_guard_on = resolve_profile_policy(prof, a.write_guard)
     except Exception as e:

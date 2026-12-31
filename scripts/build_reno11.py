@@ -50,6 +50,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", type=Path, default=ROOT / "out" / "reno11")
     ap.add_argument("--profile", type=Path, default=PROFILE)
     ap.add_argument("--no-write-guard", action="store_true")
+    ap.add_argument("--rawboot-uefi", action="store_true",
+                    help="启用已移植的 RAWBOOT-UEFI fastboot boot 路径（独立验证构建；默认关闭）")
     args = ap.parse_args(argv)
 
     prof = load_profile(args.profile)
@@ -79,6 +81,8 @@ def main(argv=None) -> int:
     ]
     if args.no_write_guard:
         cmd.append("--no-write-guard")
+    if args.rawboot_uefi:
+        cmd.append("--reno11-rawboot-uefi")
     rc = subprocess.run(cmd, cwd=str(ROOT)).returncode
     if rc != 0:
         raise SystemExit(f"orchestrate.py failed (exit {rc})")
@@ -133,6 +137,7 @@ def main(argv=None) -> int:
     print(f"SLTX        {len(pkg)} B  {_sha(pkg)}  @0x{layout.slot_off:X}")
     print(f"AMBA        {len(asset)} B  {_sha(asset)}  @0x{layout.asset_off:X}")
     print(f"POLICY      {len(policy)} B  {_sha(policy)}  flags=0x{flags:X} @0x{layout.policy_off:X}")
+    print(f"rawboot     {'enabled (UEFI only)' if args.rawboot_uefi else 'disabled'}")
     print(f"final       {len(img)} B  {_sha(bytes(img))}  {out / 'lk_a_forge.img'}")
     return 0
 

@@ -55,7 +55,8 @@ python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno1
 - **布局**：5 MiB `lk_a` 工作槽 —— mirror 容器（cert2 wrap）→ SLTX@0x3B0000 → AMBA 资源包@0x3D0000 → POLICY@0x4F0000。
 - **界面**：双主题开机菜单（Deep Space Aurora 现代界面 + Classic ABL 回退），音量键/电源键导航，启动徽标停留 3 秒，Product Info 的 `PRODUCT_NAME` 行在 fastboot 变量尚未发布时回退为 `k6895v1_64`。
 - **门禁**：`smart_fbgate` 读取 POLICY 校验 CRC 并消耗 `boot_ticket`，票券为 0 且 `FLAG_AUTO_BOOT` 关闭时仍回 fastboot；已替换原厂 Orange State 警告页，保留徽标画面。
-- **当前限制**：UEFI 交棒与 RAM `fastboot boot` 未移植，走 fail-closed 桩；永远不写 `lk_b`，也不要改动 `preloader`。
+- **可选 RAWBOOT-UEFI**：`python scripts/build_reno11.py --stock <原厂 lk.img> --out-dir out/reno11 --rawboot-uefi` 会加入 `fastboot boot` 入口，接收 `ANDROID!` 头且名称为 `RAWBOOT-UEFI` 的载荷并交棒到 `download_base + 0x800` 的 BootShim。默认关闭；本仓库集成版已在该机完成冷启动、整分区回读、原厂 Android 启动及 `fastboot boot` 进入 UniXNU UEFI 的真机验证，且只操作工作槽 `lk_a`。
+- **当前限制**：槽区菜单内的 UEFI 交棒及通用 Linux/Recovery RAM 启动仍是 fail-closed 桩；上述 RAWBOOT 路径只面向 UEFI 专用载荷。永远不写 `lk_b`，也不要改动 `preloader`。
 
 ## 文档与指南
 

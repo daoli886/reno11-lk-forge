@@ -55,7 +55,8 @@ python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno1
 - **Layout**: 5 MiB `lk_a` work slot — mirror container (cert2 wrap) → SLTX@0x3B0000 → AMBA asset pack@0x3D0000 → POLICY@0x4F0000.
 - **UI**: dual-theme boot menu (Deep Space Aurora modern theme + Classic ABL fallback), volume/power navigation, a 3-second hold on the boot badge, and a `PRODUCT_NAME` row fallback of `k6895v1_64` while fastboot variables are not published yet.
 - **Gate**: `smart_fbgate` validates the POLICY (magic/version/CRC32) and consumes `boot_ticket`; with no ticket and `FLAG_AUTO_BOOT` off it stays in fastboot. The stock Orange State warning screen is replaced while the badge screen is kept.
-- **Current limits**: UEFI handoff and RAM `fastboot boot` are not ported (fail-closed stubs). Never write `lk_b` and never touch `preloader`.
+- **Optional RAWBOOT-UEFI**: `python scripts/build_reno11.py --stock <stock lk.img> --out-dir out/reno11 --rawboot-uefi` adds a `fastboot boot` entry that accepts an `ANDROID!` image named `RAWBOOT-UEFI` and hands off to the BootShim at `download_base + 0x800`. It is off by default. This repository integration has been hardware-verified on the phone through cold boot, full-partition readback, stock Android boot and `fastboot boot` into UniXNU UEFI; it touches only the `lk_a` work slot.
+- **Current limits**: the slot-menu UEFI handoff and generic Linux/Recovery RAM boot remain fail-closed stubs; the RAWBOOT path above is only for the UEFI-specific payload. Never write `lk_b` and never touch `preloader`.
 
 ## Documentation & Guides
 
