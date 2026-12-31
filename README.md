@@ -60,14 +60,13 @@ python scripts/build_reno11.py --stock /path/to/stock/lk.img --out-dir out/reno1
 
 ## Documentation & Guides
 
-Setup commands, architecture internals, and troubleshooting live in six focused guides:
+Setup commands, architecture internals, and troubleshooting live in five focused guides:
 
 1. [**Can I Use LK-Forge on My Device?**](./docs/COMPATIBILITY.md) — Architecture support, Preloader signature verification, dual-slot safety, and prerequisites.
 2. [**How It Works**](./docs/HOW-IT-WORKS.md) — MediaTek boot chain, why zero-cave patching hits a wall, and how the two-zone design solves it.
 3. [**Getting Started & Device Porting**](./docs/PORTING.md) — Environment setup, safety rules, 4-step device bring-up, cold-boot verification, and troubleshooting.
 4. [**RAM `fastboot boot` & UEFI Handoff**](./docs/FASTBOOT-BOOT.md) — Booting kernels from RAM and chainloading `.efi` payloads without flashing `boot`.
 5. [**Cross-Arch C Slot SDK**](./docs/SLOT-C-GUIDE.md) — Frozen 26-entry ABI, 8-event dispatch model, and writing freestanding C11 modules for ARM64 & ARMv7.
-6. [**Project Journey**](./docs/JOURNEY.md) — How LK-Forge grew from a few small LK patches into a modular platform, inspired in part by [Kaeru](https://github.com/R0rt1z2/kaeru).
 
 Want to try the offline toolchain on your machine first? Install `requirements.txt` and run a quick local self-check (never touches any device):
 
